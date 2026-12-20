@@ -862,10 +862,12 @@
     KasaApp.openWhatsApp(appData.adminPhone || "", buildNotifyMessage(lastSavedTx));
   });
 
-  notifyAdminGmailBtn.addEventListener("click", () => {
-    const subject = `${appData.appName || "Ortak Kasa"} — Yeni Kayıt (${currentParticipant ? currentParticipant.name : ""})`;
-    KasaApp.openGmail(appData.adminEmail || "", subject, buildNotifyMessage(lastSavedTx));
-  });
+  if (notifyAdminGmailBtn) {
+    notifyAdminGmailBtn.addEventListener("click", () => {
+      const subject = `${appData.appName || "Ortak Kasa"} — Yeni Kayıt (${currentParticipant ? currentParticipant.name : ""})`;
+      KasaApp.openGmail(appData.adminEmail || "", subject, buildNotifyMessage(lastSavedTx));
+    });
+  }
 
   dismissNotifyBannerBtn.addEventListener("click", () => {
     postSaveNotifyBanner.classList.add("hidden");
@@ -1274,11 +1276,13 @@
     KasaApp.openWhatsApp(appData.adminPhone || "", msg);
   });
 
-  chatQuickGmailBtn.addEventListener("click", () => {
-    const subject = `${appData.appName || "Ortak Kasa"} — ${currentParticipant ? currentParticipant.name : ""} Mesajı`;
-    const body = `Merhaba ${appData.adminName || "Ana Takipçi"},\n\n`;
-    KasaApp.openGmail(appData.adminEmail || "", subject, body);
-  });
+  if (chatQuickGmailBtn) {
+    chatQuickGmailBtn.addEventListener("click", () => {
+      const subject = `${appData.appName || "Ortak Kasa"} — ${currentParticipant ? currentParticipant.name : ""} Mesajı`;
+      const body = `Merhaba ${appData.adminName || "Ana Takipçi"},\n\n`;
+      KasaApp.openGmail(appData.adminEmail || "", subject, body);
+    });
+  }
 
   // =========================================================================
   // Render All & Sync

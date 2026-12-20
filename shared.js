@@ -108,7 +108,7 @@
       adminPassword: "1978",
       adminName: "Ana Takipçi",
       adminPhone: "+905551234567",
-      adminEmail: "anatakiptakip@ornek.com",
+      adminEmail: "",
       currency: "TRY",
       updatedAt: now,
       categories: DEFAULT_CATEGORIES.slice(),
@@ -118,7 +118,7 @@
           name: "Ahmet Yılmaz",
           pin: "1111",
           phone: "+905321112233",
-          email: "ahmet.yilmaz@ornek.com",
+          email: "",
           color: "#0F3D3E",
           active: true,
           createdAt: now
@@ -128,7 +128,7 @@
           name: "Ayşe Demir",
           pin: "2222",
           phone: "+905334445566",
-          email: "ayse.demir@ornek.com",
+          email: "",
           color: "#C84B31",
           active: true,
           createdAt: now
@@ -138,7 +138,7 @@
           name: "Mehmet Kaya",
           pin: "3333",
           phone: "+905357778899",
-          email: "mehmet.kaya@ornek.com",
+          email: "",
           color: "#D97706",
           active: true,
           createdAt: now

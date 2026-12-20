@@ -256,7 +256,7 @@
     const name = (regNameInput.value || "").trim();
     const pin = (regPinInput.value || "").trim();
     const phone = (regPhoneInput.value || "").trim();
-    const email = (regEmailInput.value || "").trim();
+    const email = "";
 
     if (name.length < 2) {
       showError("Lütfen geçerli bir Ad Soyad girin.");

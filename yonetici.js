@@ -680,7 +680,7 @@
           statusBadge = `<span class="badge badge-credit">Alacaklı: ${App.escapeHtml(App.formatCurrency(p.creditAmount, state.data.currency))}</span>`;
         }
 
-        const contactBits = [p.phone, p.email].filter(Boolean).join(" • ");
+        const contactBits = p.phone || "";
         const unreadTag =
           p.unreadFromParticipant > 0
             ? ` <span class="tab-badge" style="margin-left:4px;">${p.unreadFromParticipant}</span>`
@@ -1397,7 +1397,7 @@
     const fallbackIds = activeIds.length > 0 ? activeIds : state.data.participants.map((x) => x.id);
 
     $("personDetailTitle").textContent = `${p.name} — Hesap Ekstresi`;
-    $("personDetailSub").textContent = [p.phone, p.email].filter(Boolean).join(" • ") || "Katılımcı girdi/çıktı hareketleri";
+    $("personDetailSub").textContent = p.phone || "Katılımcı girdi/çıktı hareketleri";
 
     const netText =
       p.debtAmount > 0
@@ -1547,7 +1547,7 @@
       listEl.innerHTML = `
         <div class="empty-state" style="padding:20px;">
           <p class="empty-state-title">Henüz özel mesaj yok</p>
-          <p>Aşağıdan uygulama içi özel mesaj gönderebilir veya WhatsApp / Gmail kullanabilirsiniz.</p>
+          <p>Aşağıdan uygulama içi özel mesaj gönderebilir veya WhatsApp kullanabilirsiniz.</p>
         </div>
       `;
       return;
@@ -1651,7 +1651,7 @@
     $("partName").value = "";
     $("partPin").value = "";
     $("partPhone").value = "";
-    $("partEmail").value = "";
+    if ($("partEmail")) $("partEmail").value = "";
     $("partColor").value = "#0F3D3E";
     $("partFormHeading").textContent = "Yeni Katılımcı Ekle";
     $("btnSaveParticipant").textContent = "Katılımcıyı Kaydet";
@@ -1668,7 +1668,7 @@
 
     tbody.innerHTML = list
       .map((p) => {
-        const contact = [p.phone, p.email].filter(Boolean).join(" • ") || "—";
+        const contact = p.phone || "—";
         return `
           <tr>
             <td>
@@ -1695,7 +1695,7 @@
     const name = $("partName").value.trim();
     const pin = $("partPin").value.trim();
     const phone = $("partPhone").value.trim();
-    const email = $("partEmail").value.trim();
+    const email = $("partEmail") ? $("partEmail").value.trim() : "";
     const color = $("partColor").value || "#0F3D3E";
 
     if (!name || !pin) {
@@ -1744,7 +1744,7 @@
     $("setAppName").value = state.data.appName || "";
     $("setAdminName").value = state.data.adminName || "";
     $("setAdminPhone").value = state.data.adminPhone || "";
-    $("setAdminEmail").value = state.data.adminEmail || "";
+    if ($("setAdminEmail")) $("setAdminEmail").value = state.data.adminEmail || "";
     $("setAdminPassword").value = "";
 
     renderCategoriesSettings();
@@ -1978,12 +1978,14 @@
       App.openWhatsApp(p ? p.phone : "", msg);
     });
 
-    $("btnChatGmail").addEventListener("click", () => {
-      const pid = state.chatParticipantId;
-      const p = getPersonMap()[pid];
-      const msg = buildExternalMessageText(pid);
-      App.openGmail(p ? p.email : "", `${state.data.appName} — Güncel Bakiye & Bilgilendirme`, msg);
-    });
+    if ($("btnChatGmail")) {
+      $("btnChatGmail").addEventListener("click", () => {
+        const pid = state.chatParticipantId;
+        const p = getPersonMap()[pid];
+        const msg = buildExternalMessageText(pid);
+        App.openGmail(p ? p.email : "", `${state.data.appName} — Güncel Bakiye & Bilgilendirme`, msg);
+      });
+    }
 
     // Manage Participants Modal
     $("btnManageParticipants").addEventListener("click", () => {
@@ -2162,7 +2164,7 @@
       state.data.appName = $("setAppName").value.trim() || "Ortak Kasa & Harcama Takip";
       state.data.adminName = $("setAdminName").value.trim() || "Ana Takipçi";
       state.data.adminPhone = $("setAdminPhone").value.trim();
-      state.data.adminEmail = $("setAdminEmail").value.trim();
+      if ($("setAdminEmail")) state.data.adminEmail = $("setAdminEmail").value.trim();
       const newPass = $("setAdminPassword").value.trim();
       if (newPass) {
         state.data.adminPassword = newPass;
@@ -2325,7 +2327,7 @@
           $("partName").value = p.name;
           $("partPin").value = p.pin || "";
           $("partPhone").value = p.phone || "";
-          $("partEmail").value = p.email || "";
+          if ($("partEmail")) $("partEmail").value = p.email || "";
           $("partColor").value = p.color || "#0F3D3E";
           $("partFormHeading").textContent = `Katılımcıyı Düzenle: ${p.name}`;
           $("btnSaveParticipant").textContent = "Değişiklikleri Kaydet";
