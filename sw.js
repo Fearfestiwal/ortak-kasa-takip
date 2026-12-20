@@ -1,4 +1,4 @@
-const CACHE_NAME = "ortak-kasa-v3";
+const CACHE_NAME = "ortak-kasa-v4";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -41,11 +41,12 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
 
-  // Pass-through for API endpoints and Google Apps Script
+  // Pass-through for API endpoints, Google Apps Script, and CDN (Tesseract.js)
   if (
     url.pathname.startsWith("/api/") ||
     url.hostname.includes("script.google.com") ||
-    url.hostname.includes("script.googleusercontent.com")
+    url.hostname.includes("script.googleusercontent.com") ||
+    url.hostname.includes("cdn.jsdelivr.net")
   ) {
     return;
   }

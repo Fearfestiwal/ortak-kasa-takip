@@ -936,6 +936,101 @@ button {
   place-items: center;
 }
 
+/* OCR Status & Duplicate Receipt Blocker */
+.ocr-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ocr-status-box {
+  margin-top: 10px;
+  padding: 11px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  text-align: left;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: fadeIn 0.18s var(--ease);
+}
+
+.ocr-status-box.is-scanning {
+  background: var(--info-soft);
+  border-color: rgba(29, 78, 216, 0.28);
+  color: var(--info);
+}
+
+.ocr-status-box.is-success {
+  background: var(--success-soft);
+  border-color: rgba(21, 128, 61, 0.3);
+  color: var(--success-dark);
+}
+
+.ocr-status-box.is-warn {
+  background: var(--warning-soft);
+  border-color: rgba(217, 119, 6, 0.32);
+  color: var(--warning-dark);
+}
+
+.ocr-status-box.is-duplicate {
+  background: #FEF2F2;
+  border: 1.5px solid var(--danger);
+  color: #991B1B;
+  box-shadow: 0 4px 14px rgba(200, 75, 49, 0.14);
+}
+
+.ocr-status-title {
+  font-weight: 700;
+  font-size: 0.87rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ocr-status-meta {
+  font-size: 0.79rem;
+  opacity: 0.92;
+}
+
+.ocr-duplicate-details {
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(200, 75, 49, 0.24);
+  font-size: 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--text);
+}
+
+.ocr-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: rgba(29, 78, 216, 0.15);
+  overflow: hidden;
+}
+
+.ocr-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--info);
+  transition: width 0.2s var(--ease);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 /* ==========================================================================
    Badges
    ========================================================================== */

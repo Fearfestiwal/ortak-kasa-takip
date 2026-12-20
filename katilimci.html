@@ -219,13 +219,20 @@
                         🖼️ Galeriden Seç
                       </label>
                     </div>
-                    <span class="form-hint" style="display:block;text-align:center;margin-top:6px;">iPhone &amp; Android uyumlu — otomatik sıkıştırılır, çevrimdışı da çalışır</span>
+                    <span class="form-hint" style="display:block;text-align:center;margin-top:6px;">iPhone &amp; Android uyumlu — fiş otomatik okunur, aynı fiş engellenir</span>
                     <input type="file" id="txPhotoCameraInput" accept="image/*" capture="environment" class="sr-only" />
                     <input type="file" id="txPhotoInput" accept="image/*" class="sr-only" />
                     <div class="photo-preview-wrap hidden" id="txPhotoPreviewWrap">
                       <img id="txPhotoPreviewImg" class="photo-preview-img" alt="Fiş önizleme" />
                       <button type="button" class="photo-remove-btn" id="txPhotoRemoveBtn" title="Fotoğrafı Kaldır">×</button>
                     </div>
+                    <div class="ocr-actions hidden" id="txOcrActions">
+                      <button type="button" class="btn btn-outline btn-sm" id="txRescanBtn">
+                        🔍 Fişi Tekrar Oku
+                      </button>
+                    </div>
+                    <div class="ocr-status-box hidden" id="txOcrStatus" role="status" aria-live="polite"></div>
+                    <div class="ocr-status-box is-duplicate hidden" id="txDuplicateAlert" role="alert"></div>
                   </div>
                 </div>
               </div>

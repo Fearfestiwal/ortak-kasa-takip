@@ -259,6 +259,10 @@
             note: String(t.note || "").trim(),
             photoUrl: String(t.photoUrl || ""),
             photoName: String(t.photoName || ""),
+            receiptHash: String(t.receiptHash || "").trim(),
+            receiptSha256: String(t.receiptSha256 || "").trim(),
+            receiptNo: String(t.receiptNo || "").trim(),
+            receiptMerchant: String(t.receiptMerchant || "").trim(),
             createdBy: String(t.createdBy || "admin"),
             notifiedAdmin: Boolean(t.notifiedAdmin),
             adminSeen: t.adminSeen !== false
@@ -1075,6 +1079,743 @@
     triggerDownload(blob, `ortak_kasa_yedek_${getTodayISO()}.json`);
   }
 
+  // =========================================================================
+  // Receipt Fingerprinting, Turkish Receipt OCR & Duplicate Receipt Blocker
+  // =========================================================================
+
+  const TESSERACT_CDN_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+  const POPCOUNT_4BIT = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
+  let tesseractLoadPromise = null;
+
+  function foldTR(str) {
+    return String(str || "")
+      .replace(/İ/g, "i")
+      .replace(/I/g, "i")
+      .replace(/ı/g, "i")
+      .replace(/Ş/g, "s")
+      .replace(/ş/g, "s")
+      .replace(/Ğ/g, "g")
+      .replace(/ğ/g, "g")
+      .replace(/Ü/g, "u")
+      .replace(/ü/g, "u")
+      .replace(/Ö/g, "o")
+      .replace(/ö/g, "o")
+      .replace(/Ç/g, "c")
+      .replace(/ç/g, "c")
+      .toLowerCase();
+  }
+
+  function hammingDistanceHex(hexA, hexB) {
+    const a = String(hexA || "").trim().toLowerCase();
+    const b = String(hexB || "").trim().toLowerCase();
+    if (!a || !b || a.length !== b.length) return 64;
+    if (!/^[0-9a-f]+$/.test(a) || !/^[0-9a-f]+$/.test(b)) return 64;
+    let dist = 0;
+    for (let i = 0; i < a.length; i++) {
+      const xor = parseInt(a[i], 16) ^ parseInt(b[i], 16);
+      dist += POPCOUNT_4BIT[xor];
+    }
+    return dist;
+  }
+
+  function fallbackHashHex(bytes) {
+    // Deterministic 128-bit dual-seed FNV-1a fallback when crypto.subtle is unavailable (e.g. LAN HTTP)
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    let h3 = 0x9e3779b9;
+    let h4 = 0x85ebca6b;
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i];
+      h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ (b + (i & 255)), 0x85ebca6b) >>> 0;
+      h3 = Math.imul(h3 ^ b, 0xc2b2ae35) >>> 0;
+      h4 = Math.imul(h4 ^ (b ^ ((i >>> 8) & 255)), 0x27d4eb2d) >>> 0;
+    }
+    const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
+    return hex(h1) + hex(h2) + hex(h3) + hex(h4);
+  }
+
+  async function computeSha256Hex(bytes) {
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+    try {
+      if (global.crypto && global.crypto.subtle && typeof global.crypto.subtle.digest === "function") {
+        const digest = await global.crypto.subtle.digest("SHA-256", arr);
+        const view = new Uint8Array(digest);
+        let out = "";
+        for (let i = 0; i < view.length; i++) {
+          out += view[i].toString(16).padStart(2, "0");
+        }
+        return out;
+      }
+    } catch (_) {}
+    return fallbackHashHex(arr);
+  }
+
+  function dataUrlToBytes(dataUrl) {
+    const str = String(dataUrl || "");
+    const match = /^data:[^;]+;base64,(.+)$/.exec(str);
+    if (match && typeof global.atob === "function") {
+      try {
+        const bin = global.atob(match[1]);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        return bytes;
+      } catch (_) {}
+    }
+    if (typeof TextEncoder !== "undefined") {
+      return new TextEncoder().encode(str);
+    }
+    const fallback = new Uint8Array(str.length);
+    for (let i = 0; i < str.length; i++) {
+      fallback[i] = str.charCodeAt(i) & 0xff;
+    }
+    return fallback;
+  }
+
+  function readFileAsDataUrl(fileOrDataUrl) {
+    if (typeof fileOrDataUrl === "string") {
+      return Promise.resolve(fileOrDataUrl);
+    }
+    return new Promise((resolve, reject) => {
+      if (!fileOrDataUrl) {
+        reject(new Error("Görsel bulunamadı"));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Görsel okunamadı"));
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.readAsDataURL(fileOrDataUrl);
+    });
+  }
+
+  function loadImageElement(src) {
+    return new Promise((resolve, reject) => {
+      if (typeof Image === "undefined") {
+        reject(new Error("Image API kullanılamıyor"));
+        return;
+      }
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Görsel yüklenemedi"));
+      img.src = src;
+    });
+  }
+
+  async function computeDHashFromDataUrl(dataUrl) {
+    try {
+      if (typeof document === "undefined") return "";
+      const img = await loadImageElement(dataUrl);
+      const w = 9;
+      const h = 8;
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return "";
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      const rgba = ctx.getImageData(0, 0, w, h).data;
+      const gray = new Float32Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        const off = i * 4;
+        gray[i] = 0.299 * rgba[off] + 0.587 * rgba[off + 1] + 0.114 * rgba[off + 2];
+      }
+      let hex = "";
+      let nibble = 0;
+      let bitCount = 0;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < 8; x++) {
+          const left = gray[y * w + x];
+          const right = gray[y * w + x + 1];
+          nibble = (nibble << 1) | (left > right ? 1 : 0);
+          bitCount += 1;
+          if (bitCount === 4) {
+            hex += nibble.toString(16);
+            nibble = 0;
+            bitCount = 0;
+          }
+        }
+      }
+      return hex;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  async function computeImageFingerprint(fileOrDataUrl) {
+    const dataUrl = await readFileAsDataUrl(fileOrDataUrl);
+    let bytes;
+    if (fileOrDataUrl && typeof fileOrDataUrl !== "string" && typeof fileOrDataUrl.arrayBuffer === "function") {
+      try {
+        bytes = new Uint8Array(await fileOrDataUrl.arrayBuffer());
+      } catch (_) {
+        bytes = dataUrlToBytes(dataUrl);
+      }
+    } else {
+      bytes = dataUrlToBytes(dataUrl);
+    }
+    const [sha256, dHash] = await Promise.all([
+      computeSha256Hex(bytes),
+      computeDHashFromDataUrl(dataUrl)
+    ]);
+    return { dHash, sha256, dataUrl };
+  }
+
+  function loadTesseractScript() {
+    if (global.Tesseract && typeof global.Tesseract.recognize === "function") {
+      return Promise.resolve(global.Tesseract);
+    }
+    if (tesseractLoadPromise) return tesseractLoadPromise;
+    tesseractLoadPromise = new Promise((resolve, reject) => {
+      if (typeof document === "undefined") {
+        tesseractLoadPromise = null;
+        reject(new Error("Tarayıcı ortamı gerekli"));
+        return;
+      }
+      const existing = document.querySelector('script[data-kasa-tesseract="1"]');
+      if (existing) {
+        existing.addEventListener("load", () => {
+          if (global.Tesseract) resolve(global.Tesseract);
+          else {
+            tesseractLoadPromise = null;
+            reject(new Error("Tesseract yüklenemedi"));
+          }
+        });
+        existing.addEventListener("error", () => {
+          tesseractLoadPromise = null;
+          reject(new Error("OCR kütüphanesi indirilemedi (internet bağlantısını kontrol edin)"));
+        });
+        return;
+      }
+      const script = document.createElement("script");
+      script.src = TESSERACT_CDN_URL;
+      script.async = true;
+      script.setAttribute("data-kasa-tesseract", "1");
+      script.onload = () => {
+        if (global.Tesseract && typeof global.Tesseract.recognize === "function") {
+          resolve(global.Tesseract);
+        } else {
+          tesseractLoadPromise = null;
+          reject(new Error("OCR motoru başlatılamadı"));
+        }
+      };
+      script.onerror = () => {
+        tesseractLoadPromise = null;
+        reject(new Error("OCR kütüphanesi indirilemedi (internet bağlantısını kontrol edin)"));
+      };
+      (document.head || document.documentElement).appendChild(script);
+    });
+    return tesseractLoadPromise;
+  }
+
+  async function preprocessReceiptImage(dataUrl) {
+    const img = await loadImageElement(dataUrl);
+    const MAX = 1600;
+    let w = img.naturalWidth || img.width;
+    let h = img.naturalHeight || img.height;
+    if (w > MAX || h > MAX) {
+      if (w >= h) {
+        h = Math.round((h * MAX) / w);
+        w = MAX;
+      } else {
+        w = Math.round((w * MAX) / h);
+        h = MAX;
+      }
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    // Grayscale + contrast enhancement for crisp thermal receipt reading
+    const contrast = 1.45;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      let enhanced = (lum - 128) * contrast + 128;
+      if (enhanced < 0) enhanced = 0;
+      else if (enhanced > 255) enhanced = 255;
+      d[i] = enhanced;
+      d[i + 1] = enhanced;
+      d[i + 2] = enhanced;
+      d[i + 3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return canvas;
+  }
+
+  function parseTurkishNumber(rawToken) {
+    if (!rawToken) return null;
+    let s = String(rawToken)
+      .replace(/[₺*]/g, "")
+      .replace(/\b(?:TL|TRY)\b/gi, "")
+      .replace(/\s+/g, "")
+      .trim();
+    if (!s) return null;
+
+    // Reject date-like or time-like tokens
+    if (/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(s)) return null;
+    if (/^\d{1,2}:\d{2}/.test(s)) return null;
+
+    // Turkish format with both dot and comma: 1.250,50
+    if (/^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(s)) {
+      s = s.replace(/\./g, "").replace(",", ".");
+    } else if (/^\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(s)) {
+      // English format: 1,250.50
+      s = s.replace(/,/g, "");
+    } else if (/^\d+,\d{1,2}$/.test(s)) {
+      // Turkish decimal: 45,90
+      s = s.replace(",", ".");
+    } else if (/^\d+\.\d{2}$/.test(s)) {
+      // Dot decimal: 45.90
+    } else if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) {
+      // Turkish integer thousands: 1.250
+      s = s.replace(/\./g, "");
+    } else if (/^\d{1,6}$/.test(s)) {
+      // Plain integer
+    } else {
+      return null;
+    }
+
+    const num = Number(s);
+    if (!isFinite(num) || num <= 0 || num > 1000000) return null;
+    return round2(num);
+  }
+
+  function extractNumbersFromLine(line, requireDecimal) {
+    // Strip dates and times before scanning numbers so 20.12.2026 or 14:35 aren't misread
+    const cleaned = String(line || "")
+      .replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, " ")
+      .replace(/\b\d{4}[./-]\d{1,2}[./-]\d{1,2}\b/g, " ")
+      .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, " ")
+      .replace(/%\s*\d{1,2}(?:[.,]\d{1,2})?/g, " ");
+
+    const pattern = requireDecimal
+      ? /(?:[₺*]\s*)?\d{1,3}(?:[.,]\d{3})*[.,]\d{2}(?:\s*(?:TL|TRY|₺))?/gi
+      : /(?:[₺*]\s*)?\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?(?:\s*(?:TL|TRY|₺))?/gi;
+
+    const results = [];
+    let m;
+    while ((m = pattern.exec(cleaned)) !== null) {
+      const val = parseTurkishNumber(m[0]);
+      if (val !== null) results.push(val);
+    }
+    return results;
+  }
+
+  function extractDateFromText(lines) {
+    const parseMatch = (str) => {
+      // YYYY-MM-DD / YYYY/MM/DD / YYYY.MM.DD
+      let m = /\b(20\d{2})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})\b/.exec(str);
+      if (m) {
+        const y = parseInt(m[1], 10);
+        const mo = parseInt(m[2], 10);
+        const d = parseInt(m[3], 10);
+        if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+          return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        }
+      }
+      // DD.MM.YYYY / DD/MM/YYYY / DD-MM-YYYY
+      m = /\b(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(20\d{2})\b/.exec(str);
+      if (m) {
+        const d = parseInt(m[1], 10);
+        const mo = parseInt(m[2], 10);
+        const y = parseInt(m[3], 10);
+        if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+          return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        }
+      }
+      // DD.MM.YY
+      m = /\b(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{2})\b/.exec(str);
+      if (m) {
+        const d = parseInt(m[1], 10);
+        const mo = parseInt(m[2], 10);
+        const y = 2000 + parseInt(m[3], 10);
+        if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+          return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        }
+      }
+      return "";
+    };
+
+    // Prioritize lines explicitly mentioning TARIH / DATE
+    for (let i = 0; i < lines.length; i++) {
+      const f = foldTR(lines[i]);
+      if (/\b(?:tarih|date)\b/.test(f)) {
+        const found = parseMatch(lines[i]);
+        if (found) return found;
+      }
+    }
+    for (let i = 0; i < lines.length; i++) {
+      const found = parseMatch(lines[i]);
+      if (found) return found;
+    }
+    return "";
+  }
+
+  function extractReceiptNoFromText(lines) {
+    const patterns = [
+      /(?:fis|belge|fatura|sira|eku|makbuz|islem)\s*(?:no|numarasi|nr|#)\s*[:.#№\-]*\s*([a-z0-9][a-z0-9\-/]{1,24})/i,
+      /\bz\s*no\s*[:.#№\-]*\s*([a-z0-9][a-z0-9\-/]{1,18})/i,
+      /(?:fis|belge|fatura)\s*#\s*([a-z0-9][a-z0-9\-/]{1,24})/i
+    ];
+    for (let i = 0; i < lines.length; i++) {
+      const folded = foldTR(lines[i]);
+      for (let p = 0; p < patterns.length; p++) {
+        const m = patterns[p].exec(folded);
+        if (m && m[1]) {
+          // Extract matching slice from original line to preserve original case where possible
+          const rawCode = m[1].replace(/^[:.#№\-\s]+|[:.,;\s]+$/g, "").toUpperCase();
+          if (rawCode && /\d/.test(rawCode)) {
+            return rawCode;
+          }
+        }
+      }
+    }
+    return "";
+  }
+
+  function extractMerchantFromText(lines) {
+    const skipPattern = /\b(?:tesekkur\w*|hosgeldin\w*|musteri\w*|tarih|saat|fis\s*no|belge\s*no|fatura\s*no|mersis|v\.?\s*d\.?|vergi|vkn|tckn|tel|telefon|fax|www\.|http|adres|mah\.|mahallesi|cad\.|caddesi|sok\.|sokak|bilgi\s*fisi|satis\s*fisi|mali\s*degeri|yazarkasa|e-arsiv|e-fatura|toplam|topkdv|kdv|kredi\s*karti|nakit)\b/;
+    const limit = Math.min(lines.length, 10);
+    for (let i = 0; i < limit; i++) {
+      const line = lines[i].replace(/^[*=\-_#\s]+|[*=\-_#\s]+$/g, "").trim();
+      if (!line || line.length < 2) continue;
+      const letters = (line.match(/[A-Za-zÇĞİÖŞÜçğıöşü]/g) || []).length;
+      if (letters < 2) continue;
+      const digits = (line.match(/\d/g) || []).length;
+      if (digits > letters * 2) continue;
+      const folded = foldTR(line);
+      if (skipPattern.test(folded)) continue;
+      // Clean excess whitespace
+      return line.replace(/\s+/g, " ").slice(0, 64);
+    }
+    return "";
+  }
+
+  function inferReceiptCategory(merchant, text, categories) {
+    const avail = Array.isArray(categories) && categories.length > 0
+      ? categories
+      : DEFAULT_CATEGORIES;
+    const hay = foldTR((merchant || "") + " " + (text || ""));
+
+    const groups = [
+      {
+        catHints: ["market", "gida"],
+        keywords: [
+          "bim", "a101", "sok market", "migros", "carrefour", "metro gross",
+          "file market", "macrocenter", "hakmar", "tarim kredi",
+          "supermarket", "bakkal", "manav", "kasap", "firin", "ekmek", "gida",
+          "sarkuteri", "kuruyemis", "cerez"
+        ]
+      },
+      {
+        catHints: ["ofis", "malzeme", "ev"],
+        keywords: [
+          "kirtasiye", "ofis", "koctas", "bauhaus", "ikea", "tekzen", "yapi market",
+          "mediamarkt", "teknosa", "vatan bilgisayar", "hirdavat", "malzeme",
+          "temizlik", "deterjan", "toner", "kartus"
+        ]
+      },
+      {
+        catHints: ["ulasim", "yakit"],
+        keywords: [
+          "opet", "shell", "petrol ofisi", "petrol", "akaryakit", "benzin",
+          "motorin", "lpg", "aytemiz", "totalenergies", "bp ", "otopark",
+          "taksi", "uber", "bitaksi", "hgs", "ogs", "kopru", "otobus",
+          "bilet", "thy", "pegasus", "ulasim", "yakit"
+        ]
+      },
+      {
+        catHints: ["fatura", "kira", "aidat"],
+        keywords: [
+          "elektrik", "su faturasi", "iski", "igdas", "dogalgaz", "enerjisa",
+          "ck bogazici", "bedas", "turkcell", "vodafone", "turk telekom",
+          "superonline", "internet", "fatura", "aidat", "kira", "site yonetim"
+        ]
+      },
+      {
+        catHints: ["yemek", "ikram", "kafe"],
+        keywords: [
+          "starbucks", "kahve", "cafe", "kafe", "restoran", "restaurant",
+          "lokanta", "kebap", "pide", "lahmacun", "doner", "burger",
+          "mcdonald", "popeyes", "dominos", "pizza", "pastane", "simit",
+          "borek", "yemek", "ikram", "cay ocagi"
+        ]
+      },
+      {
+        catHints: ["bakim", "onarim"],
+        keywords: [
+          "tamir", "servis", "bakim", "onarim", "oto yikama", "lastik",
+          "sanayi", "tesisat", "boyaci", "marangoz", "elektrikci", "yedek parca"
+        ]
+      },
+      {
+        catHints: ["saglik"],
+        keywords: [
+          "eczane", "hastane", "klinik", "doktor", "saglik", "medikal", "optik", "ilac"
+        ]
+      },
+      {
+        catHints: ["market", "gida"],
+        keywords: ["market", "sut", "peynir", "yumurta"]
+      }
+    ];
+
+    for (let g = 0; g < groups.length; g++) {
+      const grp = groups[g];
+      let matched = false;
+      for (let k = 0; k < grp.keywords.length; k++) {
+        if (hay.includes(grp.keywords[k])) {
+          matched = true;
+          break;
+        }
+      }
+      if (matched) {
+        // Find best matching category in available categories list
+        for (let h = 0; h < grp.catHints.length; h++) {
+          const hint = grp.catHints[h];
+          const found = avail.find((c) => foldTR(c).includes(hint));
+          if (found) return found;
+        }
+      }
+    }
+    return "";
+  }
+
+  function parseTurkishReceiptText(text, categories) {
+    const raw = String(text || "");
+    const lines = raw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    const kdvOrSkipLine = /\b(?:topkdv|top\s*kdv|kdv\s*toplam|kdv\s*tutari|kdv\s*matrah|para\s*ustu|indirim|iskonto|puan)\b/;
+
+    const tier1 = []; // GENEL TOPLAM, ODENECEK, NET TOPLAM, TOPLAM TUTAR
+    const tier2 = []; // TOPLAM, TOP, TUTAR, YEKUN
+    const tier3 = []; // KREDI KARTI, NAKIT, POS, ODEME
+    const tier4 = []; // *123,45 or 123,45 TL or ₺
+    const fallbackNums = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const f = foldTR(line);
+
+      if (kdvOrSkipLine.test(f)) continue;
+
+      const lineNums = extractNumbersFromLine(line, false);
+      const nextNums = (lineNums.length === 0 && i + 1 < lines.length && !kdvOrSkipLine.test(foldTR(lines[i + 1])))
+        ? extractNumbersFromLine(lines[i + 1], true)
+        : [];
+      const candidateNums = lineNums.length > 0 ? lineNums : nextNums;
+
+      if (/\b(?:genel\s*toplam|odenecek\s*tutar|odenecek|net\s*toplam|toplam\s*tutar)\b/.test(f)) {
+        candidateNums.forEach((n) => tier1.push(n));
+      } else if (/\b(?:toplam|top|tutar|yekun)\b/.test(f)) {
+        candidateNums.forEach((n) => tier2.push(n));
+      } else if (/\b(?:kredi\s*karti|k\.?\s*karti|kart|nakit|pos|odeme)\b/.test(f)) {
+        candidateNums.forEach((n) => tier3.push(n));
+      } else if (/[*₺]|\b(?:tl|try)\b/i.test(line)) {
+        const decNums = extractNumbersFromLine(line, true);
+        decNums.forEach((n) => tier4.push(n));
+      }
+
+      const decFallback = extractNumbersFromLine(line, true);
+      decFallback.forEach((n) => fallbackNums.push(n));
+    }
+
+    let amount = null;
+    const pickBest = (arr) => (arr.length > 0 ? round2(Math.max.apply(null, arr)) : null);
+    if (tier1.length > 0) amount = pickBest(tier1);
+    else if (tier2.length > 0) amount = pickBest(tier2);
+    else if (tier3.length > 0) amount = pickBest(tier3);
+    else if (tier4.length > 0) amount = pickBest(tier4);
+    else if (fallbackNums.length > 0) amount = pickBest(fallbackNums);
+
+    const date = extractDateFromText(lines);
+    const receiptNo = extractReceiptNoFromText(lines);
+    const merchant = extractMerchantFromText(lines);
+    const category = inferReceiptCategory(merchant, raw, categories);
+
+    let suggestedNote = "";
+    if (merchant && receiptNo) {
+      suggestedNote = `${merchant} (Fiş #${receiptNo})`;
+    } else if (merchant) {
+      suggestedNote = merchant;
+    } else if (receiptNo) {
+      suggestedNote = `Fiş #${receiptNo}`;
+    }
+
+    return {
+      amount,
+      date,
+      merchant,
+      receiptNo,
+      category,
+      suggestedNote
+    };
+  }
+
+  async function scanReceiptPhoto(fileOrDataUrl, onProgress, categories) {
+    const notify = (status, progress) => {
+      if (typeof onProgress === "function") {
+        try {
+          onProgress({ status: String(status || ""), progress: Number(progress) || 0 });
+        } catch (_) {}
+      }
+    };
+
+    let fingerprint = { dHash: "", sha256: "", dataUrl: "" };
+    try {
+      fingerprint = await computeImageFingerprint(fileOrDataUrl);
+      notify("OCR motoru hazırlanıyor", 0.05);
+      const Tesseract = await loadTesseractScript();
+      notify("Fiş görüntüsü netleştiriliyor", 0.12);
+      const canvas = await preprocessReceiptImage(fingerprint.dataUrl);
+      const result = await Tesseract.recognize(canvas, "tur+eng", {
+        logger: (m) => {
+          if (m && typeof m.progress === "number") {
+            const scaled = 0.15 + m.progress * 0.85;
+            notify(m.status || "Fiş okunuyor", Math.min(1, scaled));
+          }
+        }
+      });
+
+      const rawText = (result && result.data && result.data.text) ? String(result.data.text) : "";
+      const availCats = Array.isArray(categories) && categories.length > 0
+        ? categories
+        : (loadLocalData().categories || DEFAULT_CATEGORIES);
+      const parsed = parseTurkishReceiptText(rawText, availCats);
+
+      return {
+        ok: true,
+        rawText,
+        amount: parsed.amount,
+        date: parsed.date,
+        merchant: parsed.merchant,
+        receiptNo: parsed.receiptNo,
+        category: parsed.category,
+        suggestedNote: parsed.suggestedNote,
+        fingerprint
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? err.message : String(err),
+        rawText: "",
+        amount: null,
+        date: "",
+        merchant: "",
+        receiptNo: "",
+        category: "",
+        suggestedNote: "",
+        fingerprint
+      };
+    }
+  }
+
+  function normReceiptNo(no) {
+    const cleaned = foldTR(no).replace(/[^a-z0-9]/g, "");
+    if (!cleaned) return "";
+    return cleaned.replace(/^0+(?=\d)/, "");
+  }
+
+  function merchantsSimilar(a, b) {
+    const clean = (s) => foldTR(s).replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    const ca = clean(a);
+    const cb = clean(b);
+    if (ca.length < 3 || cb.length < 3) return false;
+    if (ca === cb) return true;
+    if (ca.includes(cb) || cb.includes(ca)) return true;
+    const stopWords = new Set(["ltd", "sti", "tic", "san", "as", "sube", "subesi", "magaza", "fis", "market"]);
+    const tokensA = ca.split(" ").filter((t) => t.length >= 3 && !stopWords.has(t));
+    const tokensB = new Set(cb.split(" ").filter((t) => t.length >= 3 && !stopWords.has(t)));
+    for (let i = 0; i < tokensA.length; i++) {
+      if (tokensB.has(tokensA[i])) return true;
+    }
+    return false;
+  }
+
+  function findDuplicateReceipt(data, candidate, excludeTxId) {
+    if (!candidate || typeof candidate !== "object") return null;
+    const txs = data && Array.isArray(data.transactions) ? data.transactions : [];
+    const candSha = String(candidate.sha256 || "").trim().toLowerCase();
+    const candHash = String(candidate.dHash || "").trim().toLowerCase();
+    const candNo = normReceiptNo(candidate.receiptNo);
+    const candDate = String(candidate.date || "").slice(0, 10);
+    const candAmount = round2(Math.abs(Number(candidate.amount) || 0));
+    const candMerchant = String(candidate.merchant || "").trim();
+
+    for (let i = 0; i < txs.length; i++) {
+      const tx = txs[i];
+      if (!tx || typeof tx !== "object") continue;
+      if (excludeTxId && tx.id === excludeTxId) continue;
+
+      const txSha = String(tx.receiptSha256 || "").trim().toLowerCase();
+      const txHash = String(tx.receiptHash || "").trim().toLowerCase();
+      const txNo = normReceiptNo(tx.receiptNo);
+      const txDate = String(tx.date || "").slice(0, 10);
+      const txAmount = round2(Math.abs(Number(tx.amount) || 0));
+      const txMerchant = String(tx.receiptMerchant || tx.note || "").trim();
+
+      // 1. Exact Match (SHA-256)
+      if (txSha && candSha && txSha === candSha) {
+        return {
+          duplicate: true,
+          reason: "Aynı fiş fotoğrafı daha önce yüklenmiş",
+          existingTx: tx
+        };
+      }
+
+      // 2. Visual Match (64-bit dHash Hamming Distance <= 6)
+      if (txHash && candHash && hammingDistanceHex(txHash, candHash) <= 6) {
+        return {
+          duplicate: true,
+          reason: "Bu fişin fotoğrafı daha önce yüklenmiş (görsel eşleşme)",
+          existingTx: tx
+        };
+      }
+
+      // 3. Receipt No Match (same receiptNo AND (same date OR same amount))
+      if (txNo && candNo && txNo === candNo) {
+        const sameDate = Boolean(txDate && candDate && txDate === candDate);
+        const sameAmount = txAmount > 0 && candAmount > 0 && Math.abs(txAmount - candAmount) <= 0.01;
+        if (sameDate || sameAmount) {
+          return {
+            duplicate: true,
+            reason: "Aynı Fiş No daha önce kaydedilmiş",
+            existingTx: tx
+          };
+        }
+      }
+
+      // 4. Same Receipt Different Angle Match (photo-backed tx + same date + same amount ±0.01 + similar merchant)
+      const hasPhoto = Boolean(tx.photoUrl || tx.photoName || txHash || txSha);
+      if (hasPhoto && candDate && candAmount > 0 && candMerchant) {
+        const sameDate = txDate === candDate;
+        const sameAmount = Math.abs(txAmount - candAmount) <= 0.01;
+        if (sameDate && sameAmount && merchantsSimilar(txMerchant, candMerchant)) {
+          return {
+            duplicate: true,
+            reason: "Aynı tarih, tutar ve işletmeye ait fiş zaten kayıtlı",
+            existingTx: tx
+          };
+        }
+      }
+    }
+
+    return null;
+  }
+
   // Auto-configure Google Apps Script URL if opened via ?gas=... invite link
   applyGasParamFromUrl();
 
@@ -1105,6 +1846,11 @@
     playBeep,
     notifyBrowser,
     exportCSV,
-    exportJSON
+    exportJSON,
+    hammingDistanceHex,
+    computeImageFingerprint,
+    scanReceiptPhoto,
+    parseTurkishReceiptText,
+    findDuplicateReceipt
   };
 })(window);

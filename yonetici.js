@@ -40,6 +40,14 @@
     txPhotoFile: null,
     txPhotoUrl: "",
     txPhotoName: "",
+    duplicateBlocked: false,
+    duplicateInfo: null,
+    txReceiptHash: "",
+    txReceiptSha256: "",
+    txReceiptNo: "",
+    txReceiptMerchant: "",
+    ocrToken: 0,
+    isScanningOcr: false,
     chatParticipantId: "",
     chatPhotoFile: null,
     detailParticipantId: "",
@@ -893,12 +901,296 @@
     $("txSplitWrap").classList.toggle("hidden", !(type === "expense" && pool === "shared"));
   }
 
+  // --------------------------------------------------------------------------
+  // Receipt OCR Auto-Fill & Duplicate Blocker (Admin Modal)
+  // --------------------------------------------------------------------------
+  function parseOcrProgress(p, msg) {
+    let pct = 0;
+    let label = "";
+    if (typeof p === "object" && p !== null) {
+      const raw = typeof p.progress === "number" ? p.progress : (typeof p.pct === "number" ? p.pct : 0);
+      pct = raw > 0 && raw <= 1 ? Math.round(raw * 100) : Math.round(raw);
+      label = p.label || p.message || p.status || "";
+    } else if (typeof p === "number") {
+      pct = p > 0 && p <= 1 ? Math.round(p * 100) : Math.round(p);
+      label = typeof msg === "string" ? msg : "";
+    }
+    pct = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0));
+    return { pct, label };
+  }
+
+  function resetTxOcrState() {
+    state.ocrToken += 1;
+    state.duplicateBlocked = false;
+    state.duplicateInfo = null;
+    state.txReceiptHash = "";
+    state.txReceiptSha256 = "";
+    state.txReceiptNo = "";
+    state.txReceiptMerchant = "";
+    state.isScanningOcr = false;
+
+    const actionsEl = $("txOcrActions");
+    const rescanBtn = $("txRescanBtn");
+    const statusEl = $("txOcrStatus");
+    const dupEl = $("txDuplicateAlert");
+    const saveBtn = $("btnSaveTx");
+
+    if (actionsEl) actionsEl.classList.add("hidden");
+    if (rescanBtn) rescanBtn.disabled = false;
+    if (statusEl) {
+      statusEl.className = "ocr-status-box hidden";
+      statusEl.innerHTML = "";
+    }
+    if (dupEl) {
+      dupEl.className = "ocr-status-box is-duplicate hidden";
+      dupEl.innerHTML = "";
+    }
+    if (saveBtn) saveBtn.disabled = false;
+  }
+
+  function setTxOcrStatus(modeClass, html) {
+    const dupEl = $("txDuplicateAlert");
+    const statusEl = $("txOcrStatus");
+    if (dupEl) dupEl.classList.add("hidden");
+    if (!statusEl) return;
+    statusEl.className = "ocr-status-box " + modeClass;
+    statusEl.innerHTML = html;
+  }
+
+  function showTxDuplicateAlert(dup) {
+    state.duplicateBlocked = true;
+    state.duplicateInfo = dup || { duplicate: true, reason: "Bu fiş daha önce yüklenmiş." };
+
+    const statusEl = $("txOcrStatus");
+    const dupEl = $("txDuplicateAlert");
+    const saveBtn = $("btnSaveTx");
+    if (statusEl) statusEl.classList.add("hidden");
+
+    if (dupEl) {
+      const existing = (dup && dup.existingTx) || null;
+      const personMap = getPersonMap();
+      const reasonText = (dup && dup.reason) || "Bu fiş daha önce sisteme yüklenmiş.";
+      let detailsHtml = "";
+
+      if (existing) {
+        const pName = (personMap[existing.personId] && personMap[existing.personId].name) || "Bilinmeyen";
+        const dateStr = existing.date ? App.formatDateTR(existing.date) : "—";
+        const amountStr = App.formatCurrency(existing.amount || 0, state.data.currency);
+        const noteStr = existing.note || existing.category || "—";
+        detailsHtml = `
+          <div class="ocr-duplicate-details">
+            <div><strong>Önceki Kayıt Tarihi:</strong> <span class="mono">${App.escapeHtml(dateStr)}</span></div>
+            <div><strong>Tutar:</strong> <span class="mono fw-700">${App.escapeHtml(amountStr)}</span></div>
+            <div><strong>Ekleyen Kişi:</strong> ${App.escapeHtml(pName)}</div>
+            <div><strong>Açıklama:</strong> ${App.escapeHtml(noteStr)}</div>
+          </div>
+        `;
+      }
+
+      dupEl.className = "ocr-status-box is-duplicate";
+      dupEl.innerHTML = `
+        <div class="ocr-status-title">🚫 Mükerrer Fiş Engellendi!</div>
+        <div class="ocr-status-meta">${App.escapeHtml(reasonText)}</div>
+        ${detailsHtml}
+        <div class="ocr-status-meta"><strong>Kayıt engellendi:</strong> Aynı fiş ikinci kez eklenemez. Farklı bir fiş seçin veya fotoğrafı kaldırın.</div>
+      `;
+    }
+    if (saveBtn) saveBtn.disabled = true;
+  }
+
+  function selectMatchingTxCategory(catName) {
+    if (!catName) return false;
+    const sel = $("txCategory");
+    if (!sel) return false;
+    const target = String(catName).trim();
+    const targetLower = target.toLocaleLowerCase("tr-TR");
+    const opts = Array.from(sel.options);
+    const exact = opts.find((o) => o.value === target);
+    if (exact) {
+      sel.value = exact.value;
+      return true;
+    }
+    const fuzzy = opts.find((o) => o.value.toLocaleLowerCase("tr-TR") === targetLower);
+    if (fuzzy) {
+      sel.value = fuzzy.value;
+      return true;
+    }
+    return false;
+  }
+
+  async function runAdminReceiptFingerprintAndOcr(file) {
+    if (!file) return;
+    const token = ++state.ocrToken;
+    const editingTxId = ($("txId").value || "").trim() || null;
+
+    state.duplicateBlocked = false;
+    state.duplicateInfo = null;
+    state.txReceiptHash = "";
+    state.txReceiptSha256 = "";
+    state.txReceiptNo = "";
+    state.txReceiptMerchant = "";
+    state.isScanningOcr = true;
+
+    const saveBtn = $("btnSaveTx");
+    const actionsEl = $("txOcrActions");
+    const rescanBtn = $("txRescanBtn");
+    const dupEl = $("txDuplicateAlert");
+
+    if (saveBtn) saveBtn.disabled = false;
+    if (dupEl) dupEl.classList.add("hidden");
+    if (actionsEl) actionsEl.classList.remove("hidden");
+    if (rescanBtn) rescanBtn.disabled = true;
+
+    try {
+      // Step 1: Immediate Fingerprint & Layer 1 Duplicate Check
+      if (typeof App.computeImageFingerprint === "function") {
+        setTxOcrStatus(
+          "is-scanning",
+          `<div class="ocr-status-title">🔍 Fiş parmak izi kontrol ediliyor...</div>
+           <div class="ocr-progress-track"><div class="ocr-progress-fill" style="width:12%;"></div></div>`
+        );
+        const fp = await App.computeImageFingerprint(file);
+        if (token !== state.ocrToken) return;
+
+        if (fp) {
+          state.txReceiptHash = fp.dHash || "";
+          state.txReceiptSha256 = fp.sha256 || "";
+        }
+
+        if (typeof App.findDuplicateReceipt === "function") {
+          const dup1 = App.findDuplicateReceipt(
+            state.data,
+            { dHash: state.txReceiptHash, sha256: state.txReceiptSha256 },
+            editingTxId
+          );
+          if (dup1 && dup1.duplicate) {
+            showTxDuplicateAlert(dup1);
+            showToast("Mükerrer fiş engellendi! Bu fiş daha önce yüklenmiş.", "error");
+            return;
+          }
+        }
+      }
+
+      // Step 2: Automatic OCR Scan
+      if (typeof App.scanReceiptPhoto !== "function") {
+        setTxOcrStatus("is-warn", `<div class="ocr-status-title">ℹ️ Otomatik fiş okuma şu an kullanılamıyor.</div>`);
+        return;
+      }
+
+      setTxOcrStatus(
+        "is-scanning",
+        `<div class="ocr-status-title">🔍 Fiş okunuyor... %0</div>
+         <div class="ocr-progress-track"><div class="ocr-progress-fill" style="width:5%;"></div></div>`
+      );
+
+      const res = await App.scanReceiptPhoto(file, (p, msg) => {
+        if (token !== state.ocrToken) return;
+        const { pct } = parseOcrProgress(p, msg);
+        setTxOcrStatus(
+          "is-scanning",
+          `<div class="ocr-status-title">🔍 Fiş okunuyor... %${pct}</div>
+           <div class="ocr-progress-track"><div class="ocr-progress-fill" style="width:${Math.max(6, pct)}%;"></div></div>`
+        );
+      });
+
+      if (token !== state.ocrToken) return;
+
+      if (res && res.fingerprint) {
+        if (!state.txReceiptHash && res.fingerprint.dHash) state.txReceiptHash = res.fingerprint.dHash;
+        if (!state.txReceiptSha256 && res.fingerprint.sha256) state.txReceiptSha256 = res.fingerprint.sha256;
+      }
+
+      if (res) {
+        state.txReceiptNo = res.receiptNo || "";
+        state.txReceiptMerchant = res.merchant || "";
+
+        // Auto-fill form fields (admin can still review/adjust)
+        if (res.amount && Number(res.amount) > 0) {
+          $("txAmount").value = Number(res.amount).toFixed(2);
+        }
+        if (res.date && /^\d{4}-\d{2}-\d{2}$/.test(res.date)) {
+          $("txDate").value = res.date;
+        }
+        if (res.category) {
+          selectMatchingTxCategory(res.category);
+        }
+        const autoNote =
+          (res.suggestedNote && String(res.suggestedNote).trim()) ||
+          [res.merchant, res.receiptNo ? `(Fiş #${res.receiptNo})` : ""].filter(Boolean).join(" ").trim();
+        if (autoNote) {
+          $("txNote").value = autoNote;
+        }
+      }
+
+      // Step 3: Layer 2 Duplicate Check (Fiş No / Date+Amount+Merchant)
+      if (typeof App.findDuplicateReceipt === "function") {
+        const candidate = {
+          dHash: state.txReceiptHash,
+          sha256: state.txReceiptSha256,
+          receiptNo: state.txReceiptNo,
+          amount: (res && Number(res.amount)) || parseFloat(String($("txAmount").value || "").replace(",", ".")) || 0,
+          date: (res && res.date) || $("txDate").value || "",
+          merchant: state.txReceiptMerchant
+        };
+        const dup2 = App.findDuplicateReceipt(state.data, candidate, editingTxId);
+        if (dup2 && dup2.duplicate) {
+          showTxDuplicateAlert(dup2);
+          showToast("Mükerrer fiş tespit edildi ve engellendi!", "error");
+          return;
+        }
+      }
+
+      // Step 4: Crisp Summary Badge
+      const summaryParts = [];
+      if (res && res.amount > 0) {
+        summaryParts.push(App.formatCurrency(res.amount, state.data.currency));
+      }
+      if (res && res.date) {
+        summaryParts.push(App.formatDateTR(res.date));
+      }
+      if (res && res.merchant && res.receiptNo) {
+        summaryParts.push(`${res.merchant} (Fiş #${res.receiptNo})`);
+      } else if (res && res.merchant) {
+        summaryParts.push(res.merchant);
+      } else if (res && res.receiptNo) {
+        summaryParts.push(`Fiş #${res.receiptNo}`);
+      }
+
+      if (res && res.ok && summaryParts.length > 0) {
+        setTxOcrStatus(
+          "is-success",
+          `<div class="ocr-status-title">✅ Fiş okundu: ${App.escapeHtml(summaryParts.join(" · "))}</div>
+           <div class="ocr-status-meta">Bilgiler otomatik dolduruldu; kaydetmeden önce düzenleyebilirsiniz.</div>`
+        );
+      } else {
+        setTxOcrStatus(
+          "is-warn",
+          `<div class="ocr-status-title">⚠️ Fişten otomatik bilgi okunamadı</div>
+           <div class="ocr-status-meta">Tutar, tarih ve açıklamayı elle girebilir veya "Fişi Tekrar Oku" deneyebilirsiniz.</div>`
+        );
+      }
+    } catch (err) {
+      if (token !== state.ocrToken) return;
+      setTxOcrStatus(
+        "is-warn",
+        `<div class="ocr-status-title">⚠️ Fiş okunurken sorun oluştu</div>
+         <div class="ocr-status-meta">${App.escapeHtml((err && err.message) || "Bilgileri elle girebilirsiniz.")}</div>`
+      );
+    } finally {
+      if (token === state.ocrToken) {
+        state.isScanningOcr = false;
+        if (rescanBtn) rescanBtn.disabled = false;
+      }
+    }
+  }
+
   function openTxModal(options) {
     const opts = options || {};
     populateTxModalSelects();
     state.txPhotoFile = null;
     state.txPhotoUrl = "";
     state.txPhotoName = "";
+    resetTxOcrState();
     $("txPhotoInput").value = "";
     if ($("txPhotoCameraInput")) $("txPhotoCameraInput").value = "";
 
@@ -922,6 +1214,10 @@
       if (safePhoto) {
         state.txPhotoUrl = safePhoto;
         state.txPhotoName = tx.photoName || "";
+        state.txReceiptHash = tx.receiptHash || "";
+        state.txReceiptSha256 = tx.receiptSha256 || "";
+        state.txReceiptNo = tx.receiptNo || "";
+        state.txReceiptMerchant = tx.receiptMerchant || "";
         $("txPhotoPreviewImg").src = safePhoto;
         $("txPhotoPreviewWrap").classList.remove("hidden");
       } else {
@@ -949,23 +1245,65 @@
   async function handleSaveTransaction(e) {
     e.preventDefault();
     const btn = $("btnSaveTx");
+
+    // Hard Duplicate Guard #1: Check blocked flag
+    if (state.duplicateBlocked) {
+      showTxDuplicateAlert(state.duplicateInfo);
+      showToast("Mükerrer fiş kaydedilemez! Lütfen farklı bir fiş seçin veya fotoğrafı kaldırın.", "error");
+      return;
+    }
+
     const amount = parseFloat($("txAmount").value);
     if (!amount || amount <= 0) {
       showToast("Geçerli bir tutar girin.", "error");
       return;
     }
 
+    const id = $("txId").value.trim();
+    const editingTxId = id || null;
+    const dateVal = $("txDate").value || getTodayISO();
+
     btn.disabled = true;
     btn.textContent = "Kaydediliyor...";
 
     try {
+      // Hard Duplicate Guard #2: Re-verify fingerprint & duplicate check before saving
+      if (state.txPhotoFile) {
+        if (!state.txReceiptHash && !state.txReceiptSha256 && typeof App.computeImageFingerprint === "function") {
+          const fp = await App.computeImageFingerprint(state.txPhotoFile);
+          if (fp) {
+            state.txReceiptHash = fp.dHash || "";
+            state.txReceiptSha256 = fp.sha256 || "";
+          }
+        }
+        if (typeof App.findDuplicateReceipt === "function") {
+          const dupCheck = App.findDuplicateReceipt(
+            state.data,
+            {
+              dHash: state.txReceiptHash,
+              sha256: state.txReceiptSha256,
+              receiptNo: state.txReceiptNo,
+              amount,
+              date: dateVal,
+              merchant: state.txReceiptMerchant
+            },
+            editingTxId
+          );
+          if (dupCheck && dupCheck.duplicate) {
+            showTxDuplicateAlert(dupCheck);
+            showToast("Mükerrer fiş engellendi! Kayıt yapılmadı.", "error");
+            return;
+          }
+        }
+      }
+
       let photoUrl = state.txPhotoUrl;
       let photoName = state.txPhotoName;
 
       if (state.txPhotoFile) {
         const up = await App.uploadPhoto(state.txPhotoFile, {
           personId: $("txPerson").value,
-          date: $("txDate").value
+          date: dateVal
         });
         if (up && up.ok && up.photoUrl) {
           photoUrl = up.photoUrl;
@@ -973,19 +1311,23 @@
         }
       }
 
-      const id = $("txId").value.trim();
       const type = $("txType").value;
       const pool = type === "settlement" ? "shared" : $("txPool").value;
       const splitIds = Array.from($("txSplitChips").querySelectorAll(".chip.selected")).map(
         (el) => el.dataset.splitId
       );
+      const hasPhoto = Boolean(photoUrl || state.txPhotoFile);
+      const receiptHash = hasPhoto ? state.txReceiptHash : "";
+      const receiptSha256 = hasPhoto ? state.txReceiptSha256 : "";
+      const receiptNo = hasPhoto ? state.txReceiptNo : "";
+      const receiptMerchant = hasPhoto ? state.txReceiptMerchant : "";
 
       if (id) {
         const idx = state.data.transactions.findIndex((t) => t.id === id);
         if (idx >= 0) {
           const prev = state.data.transactions[idx];
           state.data.transactions[idx] = Object.assign({}, prev, {
-            date: $("txDate").value || getTodayISO(),
+            date: dateVal,
             personId: $("txPerson").value,
             type,
             pool,
@@ -996,6 +1338,10 @@
             note: $("txNote").value.trim(),
             photoUrl,
             photoName,
+            receiptHash,
+            receiptSha256,
+            receiptNo,
+            receiptMerchant,
             adminSeen: true
           });
         }
@@ -1003,7 +1349,7 @@
       } else {
         state.data.transactions.unshift({
           id: App.generateId("tx"),
-          date: $("txDate").value || getTodayISO(),
+          date: dateVal,
           createdAt: new Date().toISOString(),
           personId: $("txPerson").value,
           type,
@@ -1015,6 +1361,10 @@
           note: $("txNote").value.trim(),
           photoUrl,
           photoName,
+          receiptHash,
+          receiptSha256,
+          receiptNo,
+          receiptMerchant,
           createdBy: "admin",
           notifiedAdmin: false,
           adminSeen: true
@@ -1022,12 +1372,13 @@
         showToast("Yeni işlem eklendi.", "success");
       }
 
+      resetTxOcrState();
       closeModal("txModalBackdrop");
       await persistAndSync(false);
     } catch (err) {
       showToast("Kayıt sırasında hata: " + err.message, "error");
     } finally {
-      btn.disabled = false;
+      btn.disabled = Boolean(state.duplicateBlocked);
       btn.textContent = "Kaydet";
     }
   }
@@ -1565,10 +1916,18 @@
         $("txPhotoPreviewWrap").classList.remove("hidden");
       };
       reader.readAsDataURL(file);
+      runAdminReceiptFingerprintAndOcr(file);
     }
     $("txPhotoInput").addEventListener("change", handleAdminTxPhotoChange);
     if ($("txPhotoCameraInput")) {
       $("txPhotoCameraInput").addEventListener("change", handleAdminTxPhotoChange);
+    }
+    if ($("txRescanBtn")) {
+      $("txRescanBtn").addEventListener("click", () => {
+        if (state.txPhotoFile) {
+          runAdminReceiptFingerprintAndOcr(state.txPhotoFile);
+        }
+      });
     }
 
     $("btnRemoveTxPhoto").addEventListener("click", () => {
@@ -1578,6 +1937,7 @@
       $("txPhotoInput").value = "";
       if ($("txPhotoCameraInput")) $("txPhotoCameraInput").value = "";
       $("txPhotoPreviewWrap").classList.add("hidden");
+      resetTxOcrState();
     });
 
     // Person Detail Footer Shortcuts

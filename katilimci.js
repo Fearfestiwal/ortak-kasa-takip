@@ -15,6 +15,17 @@
   let selectedSplitIds = new Set();
   let lastKnownUnreadAdminCount = 0;
 
+  const receiptState = {
+    duplicateBlocked: false,
+    duplicateInfo: null,
+    dHash: "",
+    sha256: "",
+    receiptNo: "",
+    merchant: "",
+    ocrToken: 0,
+    isScanning: false
+  };
+
   // DOM References
   const pinGateSection = document.getElementById("pinGateSection");
   const gateLoginForm = document.getElementById("gateLoginForm");
@@ -64,6 +75,10 @@
   const txPhotoPreviewWrap = document.getElementById("txPhotoPreviewWrap");
   const txPhotoPreviewImg = document.getElementById("txPhotoPreviewImg");
   const txPhotoRemoveBtn = document.getElementById("txPhotoRemoveBtn");
+  const txOcrActions = document.getElementById("txOcrActions");
+  const txRescanBtn = document.getElementById("txRescanBtn");
+  const txOcrStatus = document.getElementById("txOcrStatus");
+  const txDuplicateAlert = document.getElementById("txDuplicateAlert");
   const txSubmitBtn = document.getElementById("txSubmitBtn");
 
   // Notify Banner
@@ -391,6 +406,268 @@
   txType.addEventListener("change", updateFormFieldVisibility);
   txPool.addEventListener("change", updateFormFieldVisibility);
 
+  // =========================================================================
+  // Receipt OCR Auto-Fill & Duplicate Blocker
+  // =========================================================================
+  function parseOcrProgress(p, msg) {
+    let pct = 0;
+    let label = "";
+    if (typeof p === "object" && p !== null) {
+      const raw = typeof p.progress === "number" ? p.progress : (typeof p.pct === "number" ? p.pct : 0);
+      pct = raw > 0 && raw <= 1 ? Math.round(raw * 100) : Math.round(raw);
+      label = p.label || p.message || p.status || "";
+    } else if (typeof p === "number") {
+      pct = p > 0 && p <= 1 ? Math.round(p * 100) : Math.round(p);
+      label = typeof msg === "string" ? msg : "";
+    }
+    pct = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0));
+    return { pct, label };
+  }
+
+  function resetReceiptOcrState() {
+    receiptState.ocrToken += 1;
+    receiptState.duplicateBlocked = false;
+    receiptState.duplicateInfo = null;
+    receiptState.dHash = "";
+    receiptState.sha256 = "";
+    receiptState.receiptNo = "";
+    receiptState.merchant = "";
+    receiptState.isScanning = false;
+
+    if (txOcrActions) txOcrActions.classList.add("hidden");
+    if (txRescanBtn) txRescanBtn.disabled = false;
+    if (txOcrStatus) {
+      txOcrStatus.className = "ocr-status-box hidden";
+      txOcrStatus.innerHTML = "";
+    }
+    if (txDuplicateAlert) {
+      txDuplicateAlert.className = "ocr-status-box is-duplicate hidden";
+      txDuplicateAlert.innerHTML = "";
+    }
+    txSubmitBtn.disabled = false;
+  }
+
+  function setOcrStatusBox(modeClass, html) {
+    if (txDuplicateAlert) txDuplicateAlert.classList.add("hidden");
+    if (!txOcrStatus) return;
+    txOcrStatus.className = "ocr-status-box " + modeClass;
+    txOcrStatus.innerHTML = html;
+  }
+
+  function showDuplicateAlert(dup) {
+    receiptState.duplicateBlocked = true;
+    receiptState.duplicateInfo = dup || { duplicate: true, reason: "Bu fiş daha önce yüklenmiş." };
+
+    if (txOcrStatus) txOcrStatus.classList.add("hidden");
+    if (txDuplicateAlert) {
+      const existing = (dup && dup.existingTx) || null;
+      const personMap = getPersonMap();
+      const reasonText = (dup && dup.reason) || "Bu fiş daha önce sisteme yüklenmiş.";
+      let detailsHtml = "";
+
+      if (existing) {
+        const pName = (personMap[existing.personId] && personMap[existing.personId].name) || "Bilinmeyen";
+        const dateStr = existing.date ? KasaApp.formatDateTR(existing.date) : "—";
+        const amountStr = KasaApp.formatCurrency(existing.amount || 0, appData.currency);
+        const noteStr = existing.note || existing.category || "—";
+        detailsHtml = `
+          <div class="ocr-duplicate-details">
+            <div><strong>Önceki Kayıt Tarihi:</strong> <span class="mono">${KasaApp.escapeHtml(dateStr)}</span></div>
+            <div><strong>Tutar:</strong> <span class="mono fw-700">${KasaApp.escapeHtml(amountStr)}</span></div>
+            <div><strong>Ekleyen Kişi:</strong> ${KasaApp.escapeHtml(pName)}</div>
+            <div><strong>Açıklama:</strong> ${KasaApp.escapeHtml(noteStr)}</div>
+          </div>
+        `;
+      }
+
+      txDuplicateAlert.className = "ocr-status-box is-duplicate";
+      txDuplicateAlert.innerHTML = `
+        <div class="ocr-status-title">🚫 Mükerrer Fiş Engellendi!</div>
+        <div class="ocr-status-meta">${KasaApp.escapeHtml(reasonText)}</div>
+        ${detailsHtml}
+        <div class="ocr-status-meta"><strong>Kayıt engellendi:</strong> Aynı fiş ikinci kez eklenemez. Farklı bir fiş seçin veya fotoğrafı kaldırın.</div>
+      `;
+    }
+    txSubmitBtn.disabled = true;
+  }
+
+  function selectMatchingCategory(catName) {
+    if (!catName) return false;
+    const target = String(catName).trim();
+    const targetLower = target.toLocaleLowerCase("tr-TR");
+    const opts = Array.from(txCategory.options);
+    const exact = opts.find((o) => o.value === target);
+    if (exact) {
+      txCategory.value = exact.value;
+      return true;
+    }
+    const fuzzy = opts.find((o) => o.value.toLocaleLowerCase("tr-TR") === targetLower);
+    if (fuzzy) {
+      txCategory.value = fuzzy.value;
+      return true;
+    }
+    return false;
+  }
+
+  async function runReceiptFingerprintAndOcr(file) {
+    if (!file) return;
+    const token = ++receiptState.ocrToken;
+    receiptState.duplicateBlocked = false;
+    receiptState.duplicateInfo = null;
+    receiptState.dHash = "";
+    receiptState.sha256 = "";
+    receiptState.receiptNo = "";
+    receiptState.merchant = "";
+    receiptState.isScanning = true;
+    txSubmitBtn.disabled = false;
+
+    if (txDuplicateAlert) txDuplicateAlert.classList.add("hidden");
+    if (txOcrActions) txOcrActions.classList.remove("hidden");
+    if (txRescanBtn) txRescanBtn.disabled = true;
+
+    try {
+      // Step 1: Immediate Fingerprint & Layer 1 Duplicate Check
+      if (typeof KasaApp.computeImageFingerprint === "function") {
+        setOcrStatusBox(
+          "is-scanning",
+          `<div class="ocr-status-title">🔍 Fiş parmak izi kontrol ediliyor...</div>
+           <div class="ocr-progress-track"><div class="ocr-progress-fill" style="width:12%;"></div></div>`
+        );
+        const fp = await KasaApp.computeImageFingerprint(file);
+        if (token !== receiptState.ocrToken) return;
+
+        if (fp) {
+          receiptState.dHash = fp.dHash || "";
+          receiptState.sha256 = fp.sha256 || "";
+        }
+
+        if (typeof KasaApp.findDuplicateReceipt === "function") {
+          const dup1 = KasaApp.findDuplicateReceipt(
+            appData,
+            { dHash: receiptState.dHash, sha256: receiptState.sha256 },
+            null
+          );
+          if (dup1 && dup1.duplicate) {
+            showDuplicateAlert(dup1);
+            showToast("Mükerrer fiş engellendi! Bu fiş daha önce yüklenmiş.", "error");
+            return;
+          }
+        }
+      }
+
+      // Step 2: Automatic OCR Scan
+      if (typeof KasaApp.scanReceiptPhoto !== "function") {
+        setOcrStatusBox("is-warn", `<div class="ocr-status-title">ℹ️ Otomatik fiş okuma şu an kullanılamıyor.</div>`);
+        return;
+      }
+
+      setOcrStatusBox(
+        "is-scanning",
+        `<div class="ocr-status-title">🔍 Fiş okunuyor... %0</div>
+         <div class="ocr-progress-track"><div class="ocr-progress-fill" style="width:5%;"></div></div>`
+      );
+
+      const res = await KasaApp.scanReceiptPhoto(file, (p, msg) => {
+        if (token !== receiptState.ocrToken) return;
+        const { pct } = parseOcrProgress(p, msg);
+        setOcrStatusBox(
+          "is-scanning",
+          `<div class="ocr-status-title">🔍 Fiş okunuyor... %${pct}</div>
+           <div class="ocr-progress-track"><div class="ocr-progress-fill" style="width:${Math.max(6, pct)}%;"></div></div>`
+        );
+      });
+
+      if (token !== receiptState.ocrToken) return;
+
+      if (res && res.fingerprint) {
+        if (!receiptState.dHash && res.fingerprint.dHash) receiptState.dHash = res.fingerprint.dHash;
+        if (!receiptState.sha256 && res.fingerprint.sha256) receiptState.sha256 = res.fingerprint.sha256;
+      }
+
+      if (res) {
+        receiptState.receiptNo = res.receiptNo || "";
+        receiptState.merchant = res.merchant || "";
+
+        // Auto-fill form fields (user can still review/adjust)
+        if (res.amount && Number(res.amount) > 0) {
+          txAmount.value = Number(res.amount).toFixed(2);
+        }
+        if (res.date && /^\d{4}-\d{2}-\d{2}$/.test(res.date)) {
+          txDate.value = res.date;
+        }
+        if (res.category) {
+          selectMatchingCategory(res.category);
+        }
+        const autoNote =
+          (res.suggestedNote && String(res.suggestedNote).trim()) ||
+          [res.merchant, res.receiptNo ? `(Fiş #${res.receiptNo})` : ""].filter(Boolean).join(" ").trim();
+        if (autoNote) {
+          txNote.value = autoNote;
+        }
+      }
+
+      // Step 3: Layer 2 Duplicate Check (Fiş No / Date+Amount+Merchant)
+      if (typeof KasaApp.findDuplicateReceipt === "function") {
+        const candidate = {
+          dHash: receiptState.dHash,
+          sha256: receiptState.sha256,
+          receiptNo: receiptState.receiptNo,
+          amount: (res && Number(res.amount)) || parseFloat(String(txAmount.value || "").replace(",", ".")) || 0,
+          date: (res && res.date) || txDate.value || "",
+          merchant: receiptState.merchant
+        };
+        const dup2 = KasaApp.findDuplicateReceipt(appData, candidate, null);
+        if (dup2 && dup2.duplicate) {
+          showDuplicateAlert(dup2);
+          showToast("Mükerrer fiş tespit edildi ve engellendi!", "error");
+          return;
+        }
+      }
+
+      // Step 4: Crisp Summary Badge
+      const summaryParts = [];
+      if (res && res.amount > 0) {
+        summaryParts.push(KasaApp.formatCurrency(res.amount, appData.currency));
+      }
+      if (res && res.date) {
+        summaryParts.push(KasaApp.formatDateTR(res.date));
+      }
+      if (res && res.merchant && res.receiptNo) {
+        summaryParts.push(`${res.merchant} (Fiş #${res.receiptNo})`);
+      } else if (res && res.merchant) {
+        summaryParts.push(res.merchant);
+      } else if (res && res.receiptNo) {
+        summaryParts.push(`Fiş #${res.receiptNo}`);
+      }
+
+      if (res && res.ok && summaryParts.length > 0) {
+        setOcrStatusBox(
+          "is-success",
+          `<div class="ocr-status-title">✅ Fiş okundu: ${KasaApp.escapeHtml(summaryParts.join(" · "))}</div>
+           <div class="ocr-status-meta">Bilgiler otomatik dolduruldu; kaydetmeden önce düzenleyebilirsiniz.</div>`
+        );
+      } else {
+        setOcrStatusBox(
+          "is-warn",
+          `<div class="ocr-status-title">⚠️ Fişten otomatik bilgi okunamadı</div>
+           <div class="ocr-status-meta">Tutar, tarih ve açıklamayı elle girebilir veya "Fişi Tekrar Oku" deneyebilirsiniz.</div>`
+        );
+      }
+    } catch (err) {
+      if (token !== receiptState.ocrToken) return;
+      setOcrStatusBox(
+        "is-warn",
+        `<div class="ocr-status-title">⚠️ Fiş okunurken sorun oluştu</div>
+         <div class="ocr-status-meta">${KasaApp.escapeHtml((err && err.message) || "Bilgileri elle girebilirsiniz.")}</div>`
+      );
+    } finally {
+      if (token === receiptState.ocrToken) {
+        receiptState.isScanning = false;
+        if (txRescanBtn) txRescanBtn.disabled = false;
+      }
+    }
+  }
+
   // Transaction Photo Preview (Camera & Gallery)
   function handleTxPhotoSelected(inputEl) {
     const file = inputEl && inputEl.files && inputEl.files[0];
@@ -402,10 +679,18 @@
       txPhotoPreviewWrap.classList.remove("hidden");
     };
     reader.readAsDataURL(file);
+    runReceiptFingerprintAndOcr(file);
   }
   txPhotoInput.addEventListener("change", () => handleTxPhotoSelected(txPhotoInput));
   if (txPhotoCameraInput) {
     txPhotoCameraInput.addEventListener("change", () => handleTxPhotoSelected(txPhotoCameraInput));
+  }
+  if (txRescanBtn) {
+    txRescanBtn.addEventListener("click", () => {
+      if (pendingTxPhotoFile) {
+        runReceiptFingerprintAndOcr(pendingTxPhotoFile);
+      }
+    });
   }
 
   txPhotoRemoveBtn.addEventListener("click", () => {
@@ -414,12 +699,20 @@
     if (txPhotoCameraInput) txPhotoCameraInput.value = "";
     txPhotoPreviewImg.src = "";
     txPhotoPreviewWrap.classList.add("hidden");
+    resetReceiptOcrState();
   });
 
   // Submit Transaction
   txForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!currentParticipant) return;
+
+    // Hard Duplicate Guard #1: Check blocked flag
+    if (receiptState.duplicateBlocked) {
+      showDuplicateAlert(receiptState.duplicateInfo);
+      showToast("Mükerrer fiş kaydedilemez! Lütfen farklı bir fiş seçin veya fotoğrafı kaldırın.", "error");
+      return;
+    }
 
     const amountVal = parseFloat(String(txAmount.value || "").replace(",", "."));
     if (!amountVal || amountVal <= 0) {
@@ -440,6 +733,36 @@
     txSubmitBtn.textContent = "Kaydediliyor...";
 
     try {
+      // Hard Duplicate Guard #2: Re-verify fingerprint & duplicate check before saving
+      if (pendingTxPhotoFile) {
+        if (!receiptState.dHash && !receiptState.sha256 && typeof KasaApp.computeImageFingerprint === "function") {
+          const fp = await KasaApp.computeImageFingerprint(pendingTxPhotoFile);
+          if (fp) {
+            receiptState.dHash = fp.dHash || "";
+            receiptState.sha256 = fp.sha256 || "";
+          }
+        }
+        if (typeof KasaApp.findDuplicateReceipt === "function") {
+          const dupCheck = KasaApp.findDuplicateReceipt(
+            appData,
+            {
+              dHash: receiptState.dHash,
+              sha256: receiptState.sha256,
+              receiptNo: receiptState.receiptNo,
+              amount: amountVal,
+              date,
+              merchant: receiptState.merchant
+            },
+            null
+          );
+          if (dupCheck && dupCheck.duplicate) {
+            showDuplicateAlert(dupCheck);
+            showToast("Mükerrer fiş engellendi! Kayıt yapılmadı.", "error");
+            return;
+          }
+        }
+      }
+
       let photoUrl = "";
       let photoName = "";
 
@@ -470,6 +793,10 @@
         note,
         photoUrl,
         photoName,
+        receiptHash: pendingTxPhotoFile ? receiptState.dHash : "",
+        receiptSha256: pendingTxPhotoFile ? receiptState.sha256 : "",
+        receiptNo: pendingTxPhotoFile ? receiptState.receiptNo : "",
+        receiptMerchant: pendingTxPhotoFile ? receiptState.merchant : "",
         createdBy: currentParticipant.id,
         notifiedAdmin: true,
         adminSeen: false
@@ -490,6 +817,7 @@
       if (txPhotoCameraInput) txPhotoCameraInput.value = "";
       txPhotoPreviewImg.src = "";
       txPhotoPreviewWrap.classList.add("hidden");
+      resetReceiptOcrState();
 
       // Show one-click WhatsApp/Gmail notify banner
       const tMeta = getTypeMeta(newTx.type);
@@ -503,7 +831,7 @@
     } catch (err) {
       showToast("Kayıt sırasında hata oluştu: " + (err.message || err), "error");
     } finally {
-      txSubmitBtn.disabled = false;
+      txSubmitBtn.disabled = Boolean(receiptState.duplicateBlocked);
       txSubmitBtn.textContent = "💾 Kaydet ve Ana Takipçiye Bildir";
     }
   });

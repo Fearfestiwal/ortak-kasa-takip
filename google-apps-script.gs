@@ -85,7 +85,8 @@ function ensureSheets() {
       headers: [
         "id", "date", "createdAt", "personId", "type", "pool",
         "splitWith", "recipientId", "category", "amount", "note",
-        "photoUrl", "photoName", "createdBy", "notifiedAdmin", "adminSeen"
+        "photoUrl", "photoName", "createdBy", "notifiedAdmin", "adminSeen",
+        "receiptHash", "receiptSha256", "receiptNo", "receiptMerchant"
       ]
     },
     {
@@ -199,7 +200,11 @@ function readStateFromSheets() {
       photoName: String(tr[12] || ""),
       createdBy: String(tr[13] || "admin"),
       notifiedAdmin: tr[14] === true || String(tr[14]).toLowerCase() === "true",
-      adminSeen: tr[15] === "" ? true : (tr[15] === true || String(tr[15]).toLowerCase() === "true")
+      adminSeen: tr[15] === "" ? true : (tr[15] === true || String(tr[15]).toLowerCase() === "true"),
+      receiptHash: String(tr[16] || ""),
+      receiptSha256: String(tr[17] || ""),
+      receiptNo: String(tr[18] || ""),
+      receiptMerchant: String(tr[19] || "")
     });
   }
 
@@ -292,7 +297,8 @@ function writeStateToSheets(data) {
     var tHeader = [
       "id", "date", "createdAt", "personId", "type", "pool",
       "splitWith", "recipientId", "category", "amount", "note",
-      "photoUrl", "photoName", "createdBy", "notifiedAdmin", "adminSeen"
+      "photoUrl", "photoName", "createdBy", "notifiedAdmin", "adminSeen",
+      "receiptHash", "receiptSha256", "receiptNo", "receiptMerchant"
     ];
     var tRows = [tHeader];
     var txs = data.transactions || [];
@@ -307,7 +313,9 @@ function writeStateToSheets(data) {
         JSON.stringify(tx.splitWith || []), tx.recipientId || "",
         tx.category || "Diğer", Number(tx.amount) || 0, tx.note || "",
         safePhotoUrl, tx.photoName || "", tx.createdBy || "admin",
-        Boolean(tx.notifiedAdmin), tx.adminSeen !== false
+        Boolean(tx.notifiedAdmin), tx.adminSeen !== false,
+        tx.receiptHash || "", tx.receiptSha256 || "",
+        tx.receiptNo || "", tx.receiptMerchant || ""
       ]);
     }
     shTx.getRange(1, 1, tRows.length, tHeader.length).setValues(tRows);
