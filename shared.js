@@ -1102,6 +1102,24 @@
       .replace(/ö/g, "o")
       .replace(/Ç/g, "c")
       .replace(/ç/g, "c")
+      .replace(/Ą/g, "a")
+      .replace(/ą/g, "a")
+      .replace(/Ć/g, "c")
+      .replace(/ć/g, "c")
+      .replace(/Ę/g, "e")
+      .replace(/ę/g, "e")
+      .replace(/Ł/g, "l")
+      .replace(/ł/g, "l")
+      .replace(/Ń/g, "n")
+      .replace(/ń/g, "n")
+      .replace(/Ó/g, "o")
+      .replace(/ó/g, "o")
+      .replace(/Ś/g, "s")
+      .replace(/ś/g, "s")
+      .replace(/Ź/g, "z")
+      .replace(/ź/g, "z")
+      .replace(/Ż/g, "z")
+      .replace(/ż/g, "z")
       .toLowerCase();
   }
 
@@ -1355,8 +1373,8 @@
   function parseTurkishNumber(rawToken) {
     if (!rawToken) return null;
     let s = String(rawToken)
-      .replace(/[₺*]/g, "")
-      .replace(/\b(?:TL|TRY)\b/gi, "")
+      .replace(/[₺€*]/g, "")
+      .replace(/\b(?:TL|TRY|PLN|ZŁ|ZL|EUR)\b/gi, "")
       .replace(/\s+/g, "")
       .trim();
     if (!s) return null;
@@ -1365,19 +1383,19 @@
     if (/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(s)) return null;
     if (/^\d{1,2}:\d{2}/.test(s)) return null;
 
-    // Turkish format with both dot and comma: 1.250,50
+    // Turkish/Polish format with both dot and comma: 1.250,50
     if (/^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(s)) {
       s = s.replace(/\./g, "").replace(",", ".");
     } else if (/^\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(s)) {
       // English format: 1,250.50
       s = s.replace(/,/g, "");
     } else if (/^\d+,\d{1,2}$/.test(s)) {
-      // Turkish decimal: 45,90
+      // Turkish/Polish decimal: 45,90
       s = s.replace(",", ".");
     } else if (/^\d+\.\d{2}$/.test(s)) {
       // Dot decimal: 45.90
     } else if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) {
-      // Turkish integer thousands: 1.250
+      // Integer thousands: 1.250
       s = s.replace(/\./g, "");
     } else if (/^\d{1,6}$/.test(s)) {
       // Plain integer
@@ -1391,16 +1409,19 @@
   }
 
   function extractNumbersFromLine(line, requireDecimal) {
-    // Strip dates and times before scanning numbers so 20.12.2026 or 14:35 aren't misread
+    // Strip dates, times, and Polish/Turkish VAT percentages
     const cleaned = String(line || "")
       .replace(/\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, " ")
       .replace(/\b\d{4}[./-]\d{1,2}[./-]\d{1,2}\b/g, " ")
       .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, " ")
-      .replace(/%\s*\d{1,2}(?:[.,]\d{1,2})?/g, " ");
+      .replace(/%\s*\d{1,2}(?:[.,]\d{1,2})?/g, " ")
+      .replace(/\b\d{1,2}(?:[.,]\d{1,2})?\s*%/g, " ")
+      // Normalize Polish space-separated thousands: "1 250,50" -> "1250,50"
+      .replace(/(\d{1,3})\s(\d{3})([.,]\d{2})/g, "$1$2$3");
 
     const pattern = requireDecimal
-      ? /(?:[₺*]\s*)?\d{1,3}(?:[.,]\d{3})*[.,]\d{2}(?:\s*(?:TL|TRY|₺))?/gi
-      : /(?:[₺*]\s*)?\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?(?:\s*(?:TL|TRY|₺))?/gi;
+      ? /(?:[₺€*]\s*)?\d{1,3}(?:[.,]\d{3})*[.,]\d{2}(?:\s*(?:TL|TRY|PLN|ZŁ|ZL|EUR|₺|€))?/gi
+      : /(?:[₺€*]\s*)?\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?(?:\s*(?:TL|TRY|PLN|ZŁ|ZL|EUR|₺|€))?/gi;
 
     const results = [];
     let m;
@@ -1446,10 +1467,10 @@
       return "";
     };
 
-    // Prioritize lines explicitly mentioning TARIH / DATE
+    // Prioritize lines explicitly mentioning TARIH / DATE / DATA (Polish)
     for (let i = 0; i < lines.length; i++) {
       const f = foldTR(lines[i]);
-      if (/\b(?:tarih|date)\b/.test(f)) {
+      if (/\b(?:tarih|date|data|dnia)\b/.test(f)) {
         const found = parseMatch(lines[i]);
         if (found) return found;
       }
@@ -1463,16 +1484,17 @@
 
   function extractReceiptNoFromText(lines) {
     const patterns = [
-      /(?:fis|belge|fatura|sira|eku|makbuz|islem)\s*(?:no|numarasi|nr|#)\s*[:.#№\-]*\s*([a-z0-9][a-z0-9\-/]{1,24})/i,
+      /(?:fis|belge|fatura|sira|eku|makbuz|islem|paragon\w*|wydruk\w*|dok\w*|transakcj\w*|faktura)\s*(?:no|numarasi|nr|#)\s*[:.#№\-]*\s*([a-z0-9][a-z0-9\-/]{1,24})/i,
+      /\bnr\s*(?:paragonu|wydruku|dok|sys|transakcji|faktury)\s*[:.#№\-]*\s*([a-z0-9][a-z0-9\-/]{2,24})/i,
       /\bz\s*no\s*[:.#№\-]*\s*([a-z0-9][a-z0-9\-/]{1,18})/i,
-      /(?:fis|belge|fatura)\s*#\s*([a-z0-9][a-z0-9\-/]{1,24})/i
+      /(?:fis|belge|fatura|paragon)\s*#\s*([a-z0-9][a-z0-9\-/]{1,24})/i
     ];
     for (let i = 0; i < lines.length; i++) {
       const folded = foldTR(lines[i]);
+      if (/\b(?:nip|bdo|regon|krs)\b/.test(folded)) continue;
       for (let p = 0; p < patterns.length; p++) {
         const m = patterns[p].exec(folded);
         if (m && m[1]) {
-          // Extract matching slice from original line to preserve original case where possible
           const rawCode = m[1].replace(/^[:.#№\-\s]+|[:.,;\s]+$/g, "").toUpperCase();
           if (rawCode && /\d/.test(rawCode)) {
             return rawCode;
@@ -1484,18 +1506,17 @@
   }
 
   function extractMerchantFromText(lines) {
-    const skipPattern = /\b(?:tesekkur\w*|hosgeldin\w*|musteri\w*|tarih|saat|fis\s*no|belge\s*no|fatura\s*no|mersis|v\.?\s*d\.?|vergi|vkn|tckn|tel|telefon|fax|www\.|http|adres|mah\.|mahallesi|cad\.|caddesi|sok\.|sokak|bilgi\s*fisi|satis\s*fisi|mali\s*degeri|yazarkasa|e-arsiv|e-fatura|toplam|topkdv|kdv|kredi\s*karti|nakit)\b/;
+    const skipPattern = /\b(?:tesekkur\w*|hosgeldin\w*|musteri\w*|tarih|saat|fis\s*no|belge\s*no|fatura\s*no|mersis|v\.?\s*d\.?|vergi|vkn|tckn|tel|telefon|fax|www\.|http|adres|mah\.|mahallesi|cad\.|caddesi|sok\.|sokak|bilgi\s*fisi|satis\s*fisi|mali\s*degeri|yazarkasa|e-arsiv|e-fatura|toplam|topkdv|kdv|kredi\s*karti|nakit|paragon\s*fiskalny|niefiskalny|nip|regon|bdo|ul\.|al\.|os\.|kasa|kasjer|sprzedaz\s*opodat\w*|ptu|suma\s*pln|razem|do\s*zaplaty|gotowka|karta\s*platnicza|blik|reszta|dziekujemy|zapraszamy|nr\s*wydruku)\b/;
     const limit = Math.min(lines.length, 10);
     for (let i = 0; i < limit; i++) {
       const line = lines[i].replace(/^[*=\-_#\s]+|[*=\-_#\s]+$/g, "").trim();
       if (!line || line.length < 2) continue;
-      const letters = (line.match(/[A-Za-zÇĞİÖŞÜçğıöşü]/g) || []).length;
+      const letters = (line.match(/[A-Za-zÇĞİÖŞÜçğıöşüĄĆĘŁŃÓŚŹŻąćęłńóśźż]/g) || []).length;
       if (letters < 2) continue;
       const digits = (line.match(/\d/g) || []).length;
       if (digits > letters * 2) continue;
       const folded = foldTR(line);
       if (skipPattern.test(folded)) continue;
-      // Clean excess whitespace
       return line.replace(/\s+/g, " ").slice(0, 64);
     }
     return "";
@@ -1511,6 +1532,10 @@
       {
         catHints: ["market", "gida"],
         keywords: [
+          "biedronka", "jeronimo martins", "lidl", "zabka", "dino", "auchan",
+          "kaufland", "netto", "lewiatan", "stokrotka", "polomarket", "delikatesy",
+          "intermarche", "aldi", "piekarnia", "cukiernia", "spozywcz", "warzywniak",
+          "chleb", "mleko", "maslo",
           "bim", "a101", "sok market", "migros", "carrefour", "metro gross",
           "file market", "macrocenter", "hakmar", "tarim kredi",
           "supermarket", "bakkal", "manav", "kasap", "firin", "ekmek", "gida",
@@ -1520,6 +1545,9 @@
       {
         catHints: ["ofis", "malzeme", "ev"],
         keywords: [
+          "castorama", "leroy merlin", "obi ", "bricomarche", "action", "pepco",
+          "tedi", "kik", "dealz", "rossmann", "hebe", "empik", "rtv euro",
+          "media expert", "media markt", "jysk", "chemia",
           "kirtasiye", "ofis", "koctas", "bauhaus", "ikea", "tekzen", "yapi market",
           "mediamarkt", "teknosa", "vatan bilgisayar", "hirdavat", "malzeme",
           "temizlik", "deterjan", "toner", "kartus"
@@ -1528,6 +1556,9 @@
       {
         catHints: ["ulasim", "yakit"],
         keywords: [
+          "orlen", "pkn orlen", "lotos", "circle k", "moya", "amic", "paliwo",
+          "benzyna", "diesel", "stacja paliw", "parking", "pkp", "intercity",
+          "mpk", "ztm", "jakdojade", "bolt", "freenow", "autostrada",
           "opet", "shell", "petrol ofisi", "petrol", "akaryakit", "benzin",
           "motorin", "lpg", "aytemiz", "totalenergies", "bp ", "otopark",
           "taksi", "uber", "bitaksi", "hgs", "ogs", "kopru", "otobus",
@@ -1537,6 +1568,8 @@
       {
         catHints: ["fatura", "kira", "aidat"],
         keywords: [
+          "pge", "tauron", "enea", "energa", "pgnig", "orange", "play", "plus",
+          "t-mobile", "vectra", "upc", "netia", "czynsz", "rachunek", "prad", "energia",
           "elektrik", "su faturasi", "iski", "igdas", "dogalgaz", "enerjisa",
           "ck bogazici", "bedas", "turkcell", "vodafone", "turk telekom",
           "superonline", "internet", "fatura", "aidat", "kira", "site yonetim"
@@ -1545,6 +1578,9 @@
       {
         catHints: ["yemek", "ikram", "kafe"],
         keywords: [
+          "kebab", "pizzeria", "bistro", "kawiarnia", "bar mleczny", "restauracja",
+          "kuchnia", "kfc", "burger king", "wolt", "glovo", "pyszne", "uber eats",
+          "costa", "green caffe", "kawa", "obiad", "lody",
           "starbucks", "kahve", "cafe", "kafe", "restoran", "restaurant",
           "lokanta", "kebap", "pide", "lahmacun", "doner", "burger",
           "mcdonald", "popeyes", "dominos", "pizza", "pastane", "simit",
@@ -1554,19 +1590,22 @@
       {
         catHints: ["bakim", "onarim"],
         keywords: [
-          "tamir", "servis", "bakim", "onarim", "oto yikama", "lastik",
+          "warsztat", "mechanik", "myjnia", "serwis", "naprawa", "wulkanizacja",
+          "tamir", "bakim", "onarim", "oto yikama", "lastik",
           "sanayi", "tesisat", "boyaci", "marangoz", "elektrikci", "yedek parca"
         ]
       },
       {
         catHints: ["saglik"],
         keywords: [
+          "apteka", "doz", "gemini", "super-pharm", "leki", "przychodnia",
+          "lux med", "medicover", "stomatolog", "optyk",
           "eczane", "hastane", "klinik", "doktor", "saglik", "medikal", "optik", "ilac"
         ]
       },
       {
         catHints: ["market", "gida"],
-        keywords: ["market", "sut", "peynir", "yumurta"]
+        keywords: ["market", "sklep", "sut", "peynir", "yumurta"]
       }
     ];
 
@@ -1598,12 +1637,12 @@
       .map((l) => l.trim())
       .filter(Boolean);
 
-    const kdvOrSkipLine = /\b(?:topkdv|top\s*kdv|kdv\s*toplam|kdv\s*tutari|kdv\s*matrah|para\s*ustu|indirim|iskonto|puan)\b/;
+    const kdvOrSkipLine = /\b(?:topkdv|top\s*kdv|kdv\s*toplam|kdv\s*tutari|kdv\s*matrah|para\s*ustu|indirim|iskonto|puan|sprzedaz\s*opodat\w*|ptu|suma\s*ptu|vat|podatek|reszta|rabat|opust|oszczedzasz|zaokraglenie|nip)\b/;
 
-    const tier1 = []; // GENEL TOPLAM, ODENECEK, NET TOPLAM, TOPLAM TUTAR
-    const tier2 = []; // TOPLAM, TOP, TUTAR, YEKUN
-    const tier3 = []; // KREDI KARTI, NAKIT, POS, ODEME
-    const tier4 = []; // *123,45 or 123,45 TL or ₺
+    const tier1 = []; // SUMA PLN, DO ZAPLATY, RAZEM PLN, GENEL TOPLAM, ODENECEK
+    const tier2 = []; // SUMA, RAZEM, TOPLAM, TOP, TUTAR, KWOTA
+    const tier3 = []; // KARTA, GOTOWKA, BLIK, KREDI KARTI, NAKIT, POS
+    const tier4 = []; // *123,45 or 123,45 PLN/zł/TL/₺/€
     const fallbackNums = [];
 
     for (let i = 0; i < lines.length; i++) {
@@ -1618,13 +1657,13 @@
         : [];
       const candidateNums = lineNums.length > 0 ? lineNums : nextNums;
 
-      if (/\b(?:genel\s*toplam|odenecek\s*tutar|odenecek|net\s*toplam|toplam\s*tutar)\b/.test(f)) {
+      if (/\b(?:suma\s*pln|do\s*zaplaty|razem\s*pln|razem\s*do\s*zaplaty|wartosc\s*brutto|kwota\s*do\s*zaplaty|genel\s*toplam|odenecek\s*tutar|odenecek|net\s*toplam|toplam\s*tutar)\b/.test(f)) {
         candidateNums.forEach((n) => tier1.push(n));
-      } else if (/\b(?:toplam|top|tutar|yekun)\b/.test(f)) {
+      } else if (/\b(?:suma|razem|kwota|naleznosc|toplam|top|tutar|yekun)\b/.test(f)) {
         candidateNums.forEach((n) => tier2.push(n));
-      } else if (/\b(?:kredi\s*karti|k\.?\s*karti|kart|nakit|pos|odeme)\b/.test(f)) {
+      } else if (/\b(?:karta\s*platnicza|karta|gotowka|blik|platnosc|zaplacono|przelew|kredi\s*karti|k\.?\s*karti|kart|nakit|pos|odeme)\b/.test(f)) {
         candidateNums.forEach((n) => tier3.push(n));
-      } else if (/[*₺]|\b(?:tl|try)\b/i.test(line)) {
+      } else if (/[*₺€]|\b(?:pln|zł|zl|tl|try|eur)\b/i.test(line)) {
         const decNums = extractNumbersFromLine(line, true);
         decNums.forEach((n) => tier4.push(n));
       }
@@ -1681,7 +1720,7 @@
       const Tesseract = await loadTesseractScript();
       notify("Fiş görüntüsü netleştiriliyor", 0.12);
       const canvas = await preprocessReceiptImage(fingerprint.dataUrl);
-      const result = await Tesseract.recognize(canvas, "tur+eng", {
+      const result = await Tesseract.recognize(canvas, "pol+tur+eng", {
         logger: (m) => {
           if (m && typeof m.progress === "number") {
             const scaled = 0.15 + m.progress * 0.85;
