@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0F3D3E" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Ortak Kasa" />
+  <meta name="description" content="Ortak Kasa, Harcama, Fiş Fotoğrafı ve Borç Takip Portalı" />
+  <title>Giriş Portalı — Ortak Kasa & Harcama Takip</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="portal-shell">
+    <section class="portal-card" aria-label="Giriş Portalı">
+      <header class="portal-header">
+        <div class="portal-logo" aria-hidden="true">₺</div>
+        <h1 class="portal-title" id="portalAppName">Ortak Kasa &amp; Harcama Takip</h1>
+        <p class="portal-subtitle">Günlük gider, ortak havuz, fiş fotoğrafı ve borç yönetimi</p>
+
+        <div class="portal-meta-row">
+          <span class="sync-pill is-syncing" id="syncStatusPill" title="Veri bağlantı durumu">
+            <span class="sync-dot"></span>
+            <span id="syncStatusText">Bağlanıyor...</span>
+          </span>
+          <button type="button" class="btn btn-outline btn-sm hidden" id="pwaInstallBtn">
+            📲 Uygulamayı Yükle
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Role Tabs -->
+      <div class="sub-tabs" role="tablist" aria-label="Kullanıcı Rolü">
+        <button type="button" class="sub-tab-btn active" id="roleTabAdmin" role="tab" aria-selected="true" data-role="admin">
+          🛡️ Ana Takipçi (Yönetici)
+        </button>
+        <button type="button" class="sub-tab-btn" id="roleTabParticipant" role="tab" aria-selected="false" data-role="participant">
+          👤 Katılımcı
+        </button>
+      </div>
+
+      <!-- Error Alert -->
+      <div class="form-error hidden" id="portalError" role="alert"></div>
+
+      <!-- Panel 1: Admin Login -->
+      <form id="adminLoginForm" novalidate>
+        <div class="form-group">
+          <label class="form-label" for="adminPasswordInput">Yönetici Şifresi</label>
+          <input
+            type="password"
+            id="adminPasswordInput"
+            class="form-control"
+            placeholder="Şifrenizi girin"
+            autocomplete="current-password"
+            required
+          />
+          <span class="form-hint">Varsayılan yönetici şifresi: <strong class="mono">1978</strong></span>
+        </div>
+
+        <div class="form-group">
+          <label class="checkbox-label">
+            <input type="checkbox" id="adminRememberCheck" checked />
+            <span>Beni Hatırla (bu cihazda oturumu açık tut)</span>
+          </label>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-lg btn-block" id="adminLoginBtn">
+          Yönetici Paneline Gir →
+        </button>
+      </form>
+
+      <!-- Panel 2: Participant Login & Self-Registration -->
+      <div id="participantSection" class="hidden">
+        <div class="sub-tabs" role="tablist" aria-label="Katılımcı İşlemi">
+          <button type="button" class="sub-tab-btn active" id="partModeLoginBtn" data-pmode="login">
+            Giriş Yap
+          </button>
+          <button type="button" class="sub-tab-btn" id="partModeRegisterBtn" data-pmode="register">
+            + Yeni Katılımcı Kaydı
+          </button>
+        </div>
+
+        <!-- Participant Login Form -->
+        <form id="participantLoginForm" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="participantSelect">Katılımcı Seçin</label>
+            <select id="participantSelect" class="form-select" required>
+              <option value="">Yükleniyor...</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="participantPinInput">PIN Kodu</label>
+            <input
+              type="password"
+              id="participantPinInput"
+              class="form-control mono"
+              inputmode="numeric"
+              placeholder="Örn: 1111"
+              autocomplete="one-time-code"
+              required
+            />
+          </div>
+
+          <div class="form-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="participantRememberCheck" checked />
+              <span>Beni Hatırla</span>
+            </label>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-lg btn-block" id="participantLoginBtn">
+            Katılımcı Paneline Gir →
+          </button>
+        </form>
+
+        <!-- Participant Self-Registration Form -->
+        <form id="participantRegisterForm" class="hidden" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="regNameInput">Ad Soyad *</label>
+            <input type="text" id="regNameInput" class="form-control" placeholder="Örn: Zeynep Kaya" required />
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label" for="regPinInput">PIN Kodu (en az 4 hane) *</label>
+              <input type="password" id="regPinInput" class="form-control mono" inputmode="numeric" minlength="4" placeholder="1234" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="regPhoneInput">Telefon (Opsiyonel)</label>
+              <input type="tel" id="regPhoneInput" class="form-control" placeholder="+905xx..." />
+            </div>
+          </div>
+
+          <div class="form-group mt-2">
+            <label class="form-label" for="regEmailInput">E-posta (Opsiyonel)</label>
+            <input type="email" id="regEmailInput" class="form-control" placeholder="ornek@mail.com" />
+          </div>
+
+          <div class="form-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="regRememberCheck" checked />
+              <span>Kaydet ve bu cihazda oturumu açık tut</span>
+            </label>
+          </div>
+
+          <button type="submit" class="btn btn-success btn-lg btn-block" id="participantRegisterBtn">
+            Kayıt Ol ve Giriş Yap →
+          </button>
+        </form>
+      </div>
+
+      <footer class="portal-footer">
+        <span id="portalSummaryInfo">Veriler otomatik olarak senkronize edilir.</span>
+      </footer>
+    </section>
+  </main>
+
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="./shared.js"></script>
+  <script src="./index.js"></script>
+</body>
+</html>

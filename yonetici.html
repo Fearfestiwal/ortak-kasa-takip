@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0F3D3E">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Ortak Kasa">
+  <title>Ana Takipçi Paneli — Ortak Kasa & Harcama Takip</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+
+  <!-- ======================================================================
+       ADMIN AUTH GATE
+       ====================================================================== -->
+  <section id="adminAuthGate" class="portal-shell hidden" aria-label="Yönetici Girişi">
+    <div class="portal-card">
+      <div class="portal-header">
+        <div class="portal-logo" aria-hidden="true">₺</div>
+        <h1 id="authAppTitle" class="portal-title">Ortak Kasa &amp; Harcama Takip</h1>
+        <p class="portal-subtitle">Ana Takipçi (Yönetici) Paneli Girişi</p>
+      </div>
+
+      <div id="authError" class="form-error hidden" role="alert"></div>
+
+      <form id="adminLoginForm" autocomplete="off">
+        <div class="form-group">
+          <label for="adminPasswordInput" class="form-label">Yönetici Şifresi</label>
+          <input
+            type="password"
+            id="adminPasswordInput"
+            class="form-control"
+            placeholder="Şifrenizi girin (varsayılan: 1978)"
+            required
+            autocomplete="current-password"
+          >
+        </div>
+
+        <div class="form-group flex items-center justify-between">
+          <label class="checkbox-label">
+            <input type="checkbox" id="adminRememberMe">
+            <span>Beni Hatırla</span>
+          </label>
+          <a href="./index.html?switch=1" class="text-muted" style="font-size:0.82rem;">Giriş Portalı →</a>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-lg btn-block mt-3">
+          Panele Giriş Yap
+        </button>
+      </form>
+
+      <div class="portal-footer">
+        <a href="./katilimci.html">Katılımcı Paneline Geç</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       MAIN ADMIN APPLICATION
+       ====================================================================== -->
+  <div id="adminApp" class="hidden">
+    <!-- Sticky Header -->
+    <header class="app-header">
+      <div class="header-inner">
+        <a href="./index.html?switch=1" class="brand">
+          <div class="brand-mark" aria-hidden="true">₺</div>
+          <div class="brand-text">
+            <span id="headerAppName" class="brand-title">Ortak Kasa &amp; Harcama Takip</span>
+            <span id="headerAdminName" class="brand-sub">Ana Takipçi Paneli</span>
+          </div>
+        </a>
+
+        <div class="header-actions">
+          <span id="syncStatusPill" class="sync-pill is-offline" title="Veri eşitleme durumu">
+            <span class="sync-dot"></span>
+            <span id="syncStatusText">Çevrimdışı</span>
+          </span>
+
+          <button type="button" id="btnManualSync" class="btn btn-secondary btn-sm no-print" title="Verileri Yenile ve Eşitle">
+            ↻ Eşitle
+          </button>
+
+          <button type="button" id="btnOpenNotifDrawer" class="btn btn-secondary btn-sm notif-btn no-print" aria-label="Bildirimler">
+            🔔 <span class="hide-xs">Bildirimler</span>
+            <span id="notifBadgeCount" class="notif-count hidden">0</span>
+          </button>
+
+          <button type="button" id="btnOpenSettings" class="btn btn-secondary btn-sm no-print" title="Ayarlar ve Google Bağlantısı">
+            ⚙ Ayarlar
+          </button>
+
+          <a href="./katilimci.html" class="btn btn-outline btn-sm no-print" title="Katılımcı Görünümüne Geç">
+            👥 Katılımcı
+          </a>
+
+          <button type="button" id="btnAdminLogout" class="btn btn-ghost btn-sm no-print" title="Güvenli Çıkış">
+            Çıkış
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Top KPI Strip -->
+      <section class="kpi-grid" aria-label="Genel Kasa Özeti">
+        <article class="kpi-card is-income">
+          <div class="kpi-top">
+            <span class="kpi-label">Toplam Gelir</span>
+            <span class="badge badge-income">Girdi</span>
+          </div>
+          <div id="kpiTotalIncome" class="kpi-value text-income">0,00 ₺</div>
+          <div id="kpiIncomeSub" class="kpi-sub">Kasa katkıları &amp; gelirler</div>
+        </article>
+
+        <article class="kpi-card is-expense">
+          <div class="kpi-top">
+            <span class="kpi-label">Toplam Gider</span>
+            <span class="badge badge-expense">Çıktı</span>
+          </div>
+          <div id="kpiTotalExpense" class="kpi-value text-expense">0,00 ₺</div>
+          <div id="kpiExpenseSub" class="kpi-sub">Ortak + kişisel harcamalar</div>
+        </article>
+
+        <article class="kpi-card is-primary">
+          <div class="kpi-top">
+            <span class="kpi-label">Net Kasa</span>
+            <span class="badge" style="background:rgba(255,255,255,0.18);color:#fff;">Bakiye</span>
+          </div>
+          <div id="kpiNetCash" class="kpi-value">0,00 ₺</div>
+          <div id="kpiNetSub" class="kpi-sub">Toplam Gelir - Toplam Gider</div>
+        </article>
+
+        <article class="kpi-card is-pool">
+          <div class="kpi-top">
+            <span class="kpi-label">Ortak Havuz</span>
+            <span class="badge badge-warning">Paylaşımlı</span>
+          </div>
+          <div id="kpiSharedPool" class="kpi-value">0,00 ₺</div>
+          <div id="kpiSharedSub" class="kpi-sub">Ortak harcama toplamı</div>
+        </article>
+
+        <article class="kpi-card is-debt">
+          <div class="kpi-top">
+            <span class="kpi-label">Toplam Borçlu</span>
+            <span id="kpiDebtorCountBadge" class="badge badge-debt">0 Kişi</span>
+          </div>
+          <div id="kpiTotalDebt" class="kpi-value text-expense">0,00 ₺</div>
+          <div id="kpiDebtSub" class="kpi-sub">Tahsil edilecek toplam borç</div>
+        </article>
+      </section>
+
+      <!-- Main Navigation Tabs -->
+      <nav class="nav-tabs no-print" role="tablist" aria-label="Panel Sekmeleri">
+        <button type="button" class="tab-btn active" data-tab="ledger" role="tab" aria-selected="true">
+          📒 Günlük Gider / Gelir &amp; Ortak Havuz
+        </button>
+        <button type="button" class="tab-btn" data-tab="people" role="tab" aria-selected="false">
+          👥 Kişi Borç Listesi &amp; Girdi-Çıktı
+          <span id="tabPeopleUnreadBadge" class="tab-badge hidden">0</span>
+        </button>
+        <button type="button" class="tab-btn" data-tab="report" role="tab" aria-selected="false">
+          📊 Aylık Rapor
+        </button>
+      </nav>
+
+      <!-- ==================================================================
+           TAB 1: GÜNLÜK GİDER / GELİR & ORTAK HAVUZ
+           ================================================================== -->
+      <section id="tab-ledger" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Günlük İşlemler &amp; Fiş Takibi</h2>
+              <p class="card-subtitle">Tüm gider, gelir, borç ödemesi ve fiş fotoğraflarını filtreleyin ve yönetin.</p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" id="btnAddTx" class="btn btn-primary">
+                + Yeni İşlem / Fotoğraf Ekle
+              </button>
+            </div>
+          </div>
+
+          <div class="card-body">
+            <!-- Filter Bar -->
+            <div class="filter-bar no-print">
+              <input type="search" id="filterSearch" class="form-control" placeholder="Ara (açıklama, kişi, kategori)...">
+              <select id="filterPerson" class="form-select" aria-label="Kişi filtresi">
+                <option value="">Tüm Kişiler</option>
+              </select>
+              <select id="filterType" class="form-select" aria-label="Tip filtresi">
+                <option value="">Tüm Tipler</option>
+                <option value="expense">Gider</option>
+                <option value="income">Gelir</option>
+                <option value="settlement">Borç Ödemesi</option>
+              </select>
+              <select id="filterPool" class="form-select" aria-label="Havuz filtresi">
+                <option value="">Tüm Havuzlar</option>
+                <option value="shared">Ortak Havuz</option>
+                <option value="personal">Kişisel</option>
+              </select>
+              <select id="filterCategory" class="form-select" aria-label="Kategori filtresi">
+                <option value="">Tüm Kategoriler</option>
+              </select>
+              <input type="month" id="filterMonth" class="form-control" aria-label="Ay filtresi" title="Ay filtresi">
+              <button type="button" id="btnResetFilters" class="btn btn-secondary btn-sm">Temizle</button>
+            </div>
+
+            <!-- Desktop Table -->
+            <div class="table-wrap desktop-table-only">
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>Tarih</th>
+                    <th>Kişi</th>
+                    <th>Tip / Havuz</th>
+                    <th>Kategori &amp; Açıklama</th>
+                    <th>Fiş</th>
+                    <th class="text-right">Tutar</th>
+                    <th class="text-right no-print">İşlemler</th>
+                  </tr>
+                </thead>
+                <tbody id="ledgerTableBody"></tbody>
+              </table>
+            </div>
+
+            <!-- Mobile Cards -->
+            <div id="ledgerMobileList" class="tx-mobile-list"></div>
+
+            <!-- Empty State -->
+            <div id="ledgerEmptyState" class="empty-state hidden">
+              <div class="empty-state-icon">🧾</div>
+              <p class="empty-state-title">Kayıt bulunamadı</p>
+              <p>Filtreleri temizleyin veya yeni bir işlem ekleyin.</p>
+            </div>
+          </div>
+
+          <div id="ledgerSummaryFooter" class="card-footer">
+            <span id="ledgerCountText" class="text-muted" style="font-size:0.84rem;">0 işlem listeleniyor</span>
+            <div id="ledgerFilteredTotals" class="flex items-center gap-3 flex-wrap" style="font-size:0.85rem;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           TAB 2: KİŞİ BORÇ LİSTESİ & GİRDİ-ÇIKTI
+           ================================================================== -->
+      <section id="tab-people" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Kişi Bazlı Borç, Alacak &amp; Girdi-Çıktı Özeti</h2>
+              <p class="card-subtitle">Her katılımcının kasa katkısı, ortak havuz payı, net borç/alacak durumu ve özel mesajları.</p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" id="btnManageParticipants" class="btn btn-primary">
+                + Katılımcı Ekle / Yönet
+              </button>
+            </div>
+          </div>
+
+          <div class="card-body">
+            <div id="personCardsGrid" class="person-grid"></div>
+            <div id="peopleEmptyState" class="empty-state hidden">
+              <div class="empty-state-icon">👥</div>
+              <p class="empty-state-title">Henüz katılımcı yok</p>
+              <p>Yukarıdaki butondan ilk katılımcıyı ekleyebilirsiniz.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================================================================
+           TAB 3: AYLIK RAPOR
+           ================================================================== -->
+      <section id="tab-report" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Aylık Kasa &amp; Harcama Raporu</h2>
+              <p id="reportMonthSubtitle" class="card-subtitle">Seçili aya ait özet, kategori dağılımı ve kişi tablosu.</p>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap no-print">
+              <input type="month" id="reportMonthInput" class="form-control" style="width:auto;min-width:155px;" aria-label="Rapor Ayı">
+              <button type="button" id="btnCreateGoogleDoc" class="btn btn-primary btn-sm">
+                📄 Google Docs'ta Aylık Rapor Oluştur
+              </button>
+              <button type="button" id="btnExportCsv" class="btn btn-secondary btn-sm">
+                📥 Excel (.CSV) İndir
+              </button>
+              <button type="button" id="btnPrintPdf" class="btn btn-outline btn-sm">
+                🖨 Yazdır / PDF
+              </button>
+            </div>
+          </div>
+
+          <div class="card-body">
+            <!-- Quick available months pills -->
+            <div id="reportQuickMonths" class="chip-group mb-4 no-print"></div>
+
+            <!-- Google Doc success banner -->
+            <div id="googleDocResultBanner" class="notify-banner hidden mb-4 no-print">
+              <div class="notify-banner-title">✅ Google Docs Aylık Raporunuz Hazır!</div>
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span id="googleDocResultText" style="font-size:0.86rem;"></span>
+                <a id="googleDocOpenLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm">
+                  Google Docs'ta Aç ↗
+                </a>
+              </div>
+            </div>
+
+            <!-- Monthly KPI Strip -->
+            <div id="reportKpiGrid" class="kpi-grid"></div>
+
+            <!-- Category Bar Chart -->
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Kategori Bazlı Harcama Dağılımı</h3>
+              </div>
+              <div class="card-body">
+                <div id="reportCategoryChart" class="bar-chart-list"></div>
+              </div>
+            </div>
+
+            <!-- Per-Person Monthly Table -->
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Kişi Bazlı Aylık Girdi / Çıktı Özeti</h3>
+              </div>
+              <div class="card-body">
+                <div class="table-wrap">
+                  <table class="ledger-table">
+                    <thead>
+                      <tr>
+                        <th>Katılımcı</th>
+                        <th class="text-right">Toplam Girdi</th>
+                        <th class="text-right">Toplam Çıktı</th>
+                        <th class="text-right">Ortak Havuz Payı</th>
+                        <th class="text-right">Net Durum</th>
+                        <th class="text-center">İşlem</th>
+                      </tr>
+                    </thead>
+                    <tbody id="reportPersonTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- Daily Breakdown Table -->
+            <div class="card">
+              <div class="card-header">
+                <h3 class="card-title">Günlük Gelir / Gider Dökümü</h3>
+              </div>
+              <div class="card-body">
+                <div class="table-wrap">
+                  <table class="ledger-table">
+                    <thead>
+                      <tr>
+                        <th>Tarih</th>
+                        <th class="text-center">İşlem</th>
+                        <th class="text-right">Gelir</th>
+                        <th class="text-right">Gider</th>
+                        <th class="text-right">Borç Ödemesi</th>
+                        <th class="text-right">Günlük Net</th>
+                      </tr>
+                    </thead>
+                    <tbody id="reportDailyTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ======================================================================
+       NOTIFICATION DRAWER
+       ====================================================================== -->
+  <div id="notifDrawerBackdrop" class="drawer-backdrop" role="dialog" aria-modal="true" aria-label="Bildirim Merkezi">
+    <div class="drawer">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">🔔 Bildirimler &amp; Yeni Fişler</h3>
+          <p class="card-subtitle">Katılımcıların eklediği görülmemiş işlemler ve özel mesajlar</p>
+        </div>
+        <button type="button" class="modal-close" data-close-drawer aria-label="Kapat">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="notifList" class="notif-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnMarkAllSeen" class="btn btn-primary btn-sm">Tümünü Görüldü İşaretle</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-close-drawer>Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 1: ADD / EDIT TRANSACTION
+       ====================================================================== -->
+  <div id="txModalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="txModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="txModalTitle" class="modal-title">Yeni İşlem Ekle</h3>
+        <button type="button" class="modal-close" data-close-modal="txModalBackdrop" aria-label="Kapat">×</button>
+      </div>
+      <form id="txForm">
+        <div class="modal-body">
+          <input type="hidden" id="txId">
+
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="txAmount" class="form-label">Tutar (₺) *</label>
+              <input type="number" id="txAmount" class="form-control mono" step="0.01" min="0.01" placeholder="0.00" required>
+            </div>
+            <div class="form-group">
+              <label for="txDate" class="form-label">Tarih *</label>
+              <input type="date" id="txDate" class="form-control" required>
+            </div>
+
+            <div class="form-group">
+              <label for="txType" class="form-label">İşlem Tipi *</label>
+              <select id="txType" class="form-select" required>
+                <option value="expense">Gider (Harcama)</option>
+                <option value="income">Gelir / Kasaya Katkı</option>
+                <option value="settlement">Borç Ödemesi / Mahsuplaşma</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="txPerson" class="form-label">Kişi *</label>
+              <select id="txPerson" class="form-select" required></select>
+            </div>
+
+            <div id="txRecipientWrap" class="form-group form-full hidden">
+              <label for="txRecipient" class="form-label">Ödemeyi Alan Kişi (Opsiyonel)</label>
+              <select id="txRecipient" class="form-select"></select>
+              <span class="form-hint">Doğrudan başka bir katılımcıya yapılan ödeme ise seçin; ortak kasaya ise boş bırakın.</span>
+            </div>
+
+            <div id="txPoolWrap" class="form-group">
+              <label for="txPool" class="form-label">Havuz *</label>
+              <select id="txPool" class="form-select">
+                <option value="shared">Ortak Havuz</option>
+                <option value="personal">Kişisel</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="txCategory" class="form-label">Kategori *</label>
+              <select id="txCategory" class="form-select" required></select>
+            </div>
+
+            <div id="txSplitWrap" class="form-group form-full">
+              <div class="flex items-center justify-between">
+                <label class="form-label">Paylaşılacak Kişiler (Ortak Havuz)</label>
+                <button type="button" id="btnToggleSplitAll" class="btn btn-ghost btn-sm" style="padding:2px 8px;">Tümünü Seç</button>
+              </div>
+              <div id="txSplitChips" class="chip-group"></div>
+              <span class="form-hint">Seçili kişiler arasında tutar eşit bölünür. Hiçbiri seçilmezse tüm aktif katılımcılara bölünür.</span>
+            </div>
+
+            <div class="form-group form-full">
+              <label for="txNote" class="form-label">Açıklama</label>
+              <textarea id="txNote" class="form-textarea" placeholder="Harcama veya ödeme detayı..."></textarea>
+            </div>
+
+            <div class="form-group form-full">
+              <label class="form-label">Fiş / Dekont Fotoğrafı</label>
+              <div class="photo-upload-box">
+                <div class="flex flex-wrap gap-2 justify-center">
+                  <label for="txPhotoCameraInput" class="btn btn-primary btn-sm" style="cursor:pointer;">
+                    📷 Kamera ile Çek
+                  </label>
+                  <label for="txPhotoInput" class="btn btn-outline btn-sm" style="cursor:pointer;">
+                    🖼️ Galeriden Seç
+                  </label>
+                </div>
+                <span class="form-hint" style="display:block;text-align:center;margin-top:6px;">iPhone &amp; Android uyumlu — JPG, PNG, WEBP (Maks. 8 MB, otomatik sıkıştırılır)</span>
+                <input type="file" id="txPhotoCameraInput" accept="image/*" capture="environment" class="hidden">
+                <input type="file" id="txPhotoInput" accept="image/*" class="hidden">
+                <div id="txPhotoPreviewWrap" class="photo-preview-wrap hidden">
+                  <img id="txPhotoPreviewImg" class="photo-preview-img" alt="Fiş önizleme">
+                  <button type="button" id="btnRemoveTxPhoto" class="photo-remove-btn" title="Fotoğrafı Kaldır">×</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="txModalBackdrop">Vazgeç</button>
+          <button type="submit" id="btnSaveTx" class="btn btn-primary">Kaydet</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 2: PERSON DETAIL / EKSTRE
+       ====================================================================== -->
+  <div id="personDetailBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="personDetailTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="personDetailTitle" class="modal-title">Katılımcı Ekstresi</h3>
+          <p id="personDetailSub" class="card-subtitle"></p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="personDetailBackdrop" aria-label="Kapat">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="personDetailStats" class="kpi-grid mb-4"></div>
+        <div class="table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>Tarih</th>
+                <th>İşlem</th>
+                <th>Kategori &amp; Açıklama</th>
+                <th>Fiş</th>
+                <th class="text-right">Etki / Tutar</th>
+              </tr>
+            </thead>
+            <tbody id="personDetailTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnDetailSettle" class="btn btn-success btn-sm">💳 Borç Kapat / Ödeme Ekle</button>
+        <button type="button" id="btnDetailChat" class="btn btn-primary btn-sm">💬 Özelden Yaz</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="personDetailBackdrop">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 3: PRIVATE CHAT (Özelden Yaz + WhatsApp / Gmail)
+       ====================================================================== -->
+  <div id="chatModalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="chatModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h3 id="chatModalTitle" class="modal-title">Özel Mesajlaşma</h3>
+          <p id="chatModalSub" class="card-subtitle"></p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="chatModalBackdrop" aria-label="Kapat">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="flex items-center gap-2 flex-wrap mb-3">
+          <button type="button" id="btnChatWhatsApp" class="btn btn-whatsapp btn-sm">💬 WhatsApp'tan Gönder</button>
+          <button type="button" id="btnChatGmail" class="btn btn-gmail btn-sm">✉ Gmail'den Gönder</button>
+        </div>
+
+        <div class="chat-container">
+          <div id="chatMessagesList" class="chat-messages"></div>
+
+          <form id="chatForm" class="chat-composer">
+            <div id="chatPhotoPreviewWrap" class="photo-preview-wrap hidden" style="margin-top:0;align-self:flex-start;">
+              <img id="chatPhotoPreviewImg" class="photo-preview-img" style="max-height:110px;" alt="Mesaj fotoğraf önizleme">
+              <button type="button" id="btnRemoveChatPhoto" class="photo-remove-btn" title="Fotoğrafı Kaldır">×</button>
+            </div>
+            <div class="chat-composer-row">
+              <label for="chatPhotoInput" class="btn btn-secondary btn-icon" title="Fotoğraf Ekle" style="flex-shrink:0;cursor:pointer;">
+                📷
+                <input type="file" id="chatPhotoInput" accept="image/*" class="hidden">
+              </label>
+              <textarea id="chatMessageInput" class="form-textarea" style="min-height:44px;max-height:120px;" placeholder="Özel notunuzu yazın..."></textarea>
+              <button type="submit" id="btnSendChat" class="btn btn-primary" style="flex-shrink:0;">Gönder</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 4: MANAGE PARTICIPANTS
+       ====================================================================== -->
+  <div id="participantsModalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="participantsModalTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="participantsModalTitle" class="modal-title">Katılımcı Ekle / Yönet</h3>
+        <button type="button" class="modal-close" data-close-modal="participantsModalBackdrop" aria-label="Kapat">×</button>
+      </div>
+      <div class="modal-body">
+        <form id="participantForm" class="card" style="padding:14px 16px;margin-bottom:16px;">
+          <input type="hidden" id="partId">
+          <div class="flex items-center justify-between mb-3">
+            <strong id="partFormHeading" style="color:var(--primary);">Yeni Katılımcı Ekle</strong>
+            <button type="button" id="btnPartFormReset" class="btn btn-ghost btn-sm hidden">Yeni Ekle Moduna Dön</button>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="partName" class="form-label">Ad Soyad *</label>
+              <input type="text" id="partName" class="form-control" placeholder="Örn: Zeynep Arslan" required>
+            </div>
+            <div class="form-group">
+              <label for="partPin" class="form-label">Giriş PIN Kodu *</label>
+              <input type="text" id="partPin" class="form-control mono" placeholder="Örn: 4444" maxlength="12" required>
+            </div>
+            <div class="form-group">
+              <label for="partPhone" class="form-label">Telefon (WhatsApp)</label>
+              <input type="tel" id="partPhone" class="form-control" placeholder="+905321112233">
+            </div>
+            <div class="form-group">
+              <label for="partEmail" class="form-label">E-posta (Gmail)</label>
+              <input type="email" id="partEmail" class="form-control" placeholder="kisi@ornek.com">
+            </div>
+            <div class="form-group">
+              <label for="partColor" class="form-label">Kart Rengi</label>
+              <input type="color" id="partColor" class="form-control" value="#0F3D3E" style="height:42px;padding:4px;">
+            </div>
+            <div class="form-group flex items-center" style="justify-content:flex-end;padding-top:22px;">
+              <button type="submit" id="btnSaveParticipant" class="btn btn-primary btn-block">Katılımcıyı Kaydet</button>
+            </div>
+          </div>
+        </form>
+
+        <div class="table-wrap">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th>Katılımcı</th>
+                <th>PIN</th>
+                <th>İletişim</th>
+                <th class="text-right">İşlemler</th>
+              </tr>
+            </thead>
+            <tbody id="participantsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="participantsModalBackdrop">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL 5: SETTINGS & GOOGLE DOCS/SHEETS/DRIVE
+       ====================================================================== -->
+  <div id="settingsModalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="settingsModalTitle" class="modal-title">⚙ Ayarlar &amp; Google Docs / Sheets Bağlantısı</h3>
+        <button type="button" class="modal-close" data-close-modal="settingsModalBackdrop" aria-label="Kapat">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="sub-tabs" role="tablist">
+          <button type="button" class="sub-tab-btn active" data-settings-tab="google">☁ Google Docs &amp; Sheets</button>
+          <button type="button" class="sub-tab-btn" data-settings-tab="general">👤 Yönetici &amp; Şifre</button>
+          <button type="button" class="sub-tab-btn" data-settings-tab="data">🏷 Kategoriler &amp; Yedek</button>
+        </div>
+
+        <!-- Settings Tab 1: Google Integration -->
+        <div id="settings-tab-google" class="settings-panel">
+          <div class="form-group">
+            <label for="googleScriptUrlInput" class="form-label">Google Apps Script Web App URL</label>
+            <input type="url" id="googleScriptUrlInput" class="form-control mono" placeholder="https://script.google.com/macros/s/.../exec">
+            <span class="form-hint">Bu bağlantı kaydedildiğinde veriler Google Sheets'e eşitlenir, fişler Google Drive'a yüklenir ve aylık raporlar Google Docs'ta otomatik oluşturulur.</span>
+          </div>
+
+          <div class="flex items-center gap-2 flex-wrap mb-4">
+            <button type="button" id="btnSaveAndSyncGoogle" class="btn btn-primary btn-sm">☁ Kaydet, Test Et &amp; Eşitle</button>
+            <button type="button" id="btnClearGoogleUrl" class="btn btn-danger-soft btn-sm">Bağlantıyı Kaldır</button>
+            <button type="button" id="btnCopyGasCode" class="btn btn-outline btn-sm">📋 google-apps-script.gs Kodunu Kopyala</button>
+            <a href="./google-apps-script.gs" download="google-apps-script.gs" class="btn btn-secondary btn-sm">⬇ Kodu İndir</a>
+          </div>
+
+          <div id="googleTestStatus" class="form-error hidden"></div>
+
+          <div class="card" style="background:var(--surface-hover);margin-bottom:16px;">
+            <div class="card-body" style="font-size:0.86rem;">
+              <strong style="color:var(--primary);display:block;margin-bottom:6px;">📲 Tek Tıkla Katılımcı Kurulum Linki (iPhone &amp; Android)</strong>
+              <p class="form-hint" style="margin:0 0 10px;">
+                Bu linki katılımcılara gönderdiğinizde, linke dokunan herkesin telefonu aynı Google Sheets &amp; Drive bağlantısına otomatik bağlanır.
+              </p>
+              <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" id="btnCopyInviteLink" class="btn btn-primary btn-sm">📲 Katılımcı Kurulum Linkini Kopyala</button>
+                <button type="button" id="btnShareInviteWhatsApp" class="btn btn-whatsapp btn-sm">💬 WhatsApp'tan Katılımcılara Gönder</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="background:var(--surface-hover);margin-bottom:0;">
+            <div class="card-body" style="font-size:0.86rem;">
+              <strong style="color:var(--primary);display:block;margin-bottom:8px;">📖 Adım Adım Google Docs / Sheets / Drive Kurulum Rehberi:</strong>
+              <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;color:var(--text-secondary);">
+                <li>Yeni bir <strong>Google E-Tablo (Google Sheets)</strong> açın (örn. <em>Ortak Kasa Takip</em>).</li>
+                <li>Üst menüden <strong>Uzantılar → Apps Script</strong> yolunu açın.</li>
+                <li>Açılan editördeki varsayılan kodu silin ve yukarıdaki <strong>google-apps-script.gs</strong> kodunu kopyalayıp yapıştırın, ardından <strong>Kaydet (Ctrl+S)</strong> yapın.</li>
+                <li>Sağ üstten <strong>Dağıt (Deploy) → Yeni Dağıtım</strong> tıklayın. Tür olarak <strong>Web Uygulaması (Web App)</strong> seçin.</li>
+                <li><strong>Şu kullanıcı olarak yürüt:</strong> <em>Ben</em>, <strong>Erişimi olan kullanıcılar:</strong> <em>Herkes (Anyone)</em> seçip <strong>Dağıt</strong> butonuna basın ve gerekli Google izinlerini onaylayın.</li>
+                <li>Verilen <code>https://script.google.com/macros/s/.../exec</code> adresini yukarıdaki kutuya yapıştırıp <strong>Kaydet, Test Et &amp; Eşitle</strong> butonuna tıklayın.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+
+        <!-- Settings Tab 2: Admin Info & Password -->
+        <div id="settings-tab-general" class="settings-panel hidden">
+          <form id="adminSettingsForm">
+            <div class="form-grid">
+              <div class="form-group form-full">
+                <label for="setAppName" class="form-label">Uygulama Başlığı</label>
+                <input type="text" id="setAppName" class="form-control" required>
+              </div>
+              <div class="form-group">
+                <label for="setAdminName" class="form-label">Ana Takipçi Adı</label>
+                <input type="text" id="setAdminName" class="form-control" required>
+              </div>
+              <div class="form-group">
+                <label for="setAdminPhone" class="form-label">WhatsApp Telefonu (Katılımcı bildirimleri için)</label>
+                <input type="tel" id="setAdminPhone" class="form-control" placeholder="+905551234567">
+              </div>
+              <div class="form-group form-full">
+                <label for="setAdminEmail" class="form-label">Yönetici E-posta (Gmail bildirimleri için)</label>
+                <input type="email" id="setAdminEmail" class="form-control" placeholder="ornek@gmail.com">
+              </div>
+              <div class="form-group form-full">
+                <label for="setAdminPassword" class="form-label">Yeni Yönetici Şifresi (Değiştirmek istemiyorsanız boş bırakın)</label>
+                <input type="password" id="setAdminPassword" class="form-control" placeholder="Mevcut şifreyi korumak için boş bırakın" autocomplete="new-password">
+              </div>
+            </div>
+            <div class="mt-4 flex justify-between items-center">
+              <span class="form-hint">İletişim bilgileri katılımcı panelindeki "Ana Takipçiye Bildir" butonlarında kullanılır.</span>
+              <button type="submit" class="btn btn-primary">Ayarları Kaydet</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Settings Tab 3: Categories & Backup -->
+        <div id="settings-tab-data" class="settings-panel hidden">
+          <div class="form-group">
+            <label class="form-label">Harcama / Gelir Kategorileri</label>
+            <div class="flex gap-2 mb-3">
+              <input type="text" id="newCategoryInput" class="form-control" placeholder="Yeni kategori adı (örn: Kira, Eğitim)...">
+              <button type="button" id="btnAddCategory" class="btn btn-primary btn-sm">Ekle</button>
+            </div>
+            <div id="categoriesList" class="chip-group"></div>
+          </div>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:20px 0;">
+
+          <div class="form-group">
+            <label class="form-label">JSON Yedekleme &amp; Geri Yükleme</label>
+            <p class="form-hint" style="margin:0 0 10px;">Tüm katılımcı, işlem ve mesaj verilerinizi bilgisayarınıza yedekleyebilir veya yedekten geri yükleyebilirsiniz.</p>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" id="btnExportJson" class="btn btn-secondary btn-sm">⬇ JSON Yedek İndir</button>
+              <label for="importJsonInput" class="btn btn-outline btn-sm" style="cursor:pointer;">
+                ⬆ JSON Yedek Yükle
+                <input type="file" id="importJsonInput" accept="application/json,.json" class="hidden">
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="settingsModalBackdrop">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       PHOTO LIGHTBOX
+       ====================================================================== -->
+  <div id="lightboxBackdrop" class="lightbox-backdrop" role="dialog" aria-modal="true" aria-label="Fotoğraf Önizleme">
+    <button type="button" id="btnCloseLightbox" class="lightbox-close" aria-label="Kapat">×</button>
+    <img id="lightboxImg" class="lightbox-img" alt="Fiş Fotoğrafı">
+    <div id="lightboxMeta" class="lightbox-meta"></div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="./shared.js"></script>
+  <script src="./yonetici.js"></script>
+</body>
+</html>
