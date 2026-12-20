@@ -1,4 +1,4 @@
-const CACHE_NAME = "ortak-kasa-v6";
+const CACHE_NAME = "ortak-kasa-v7";
 const CORE_ASSETS = [
   "./",
   "./index.html",

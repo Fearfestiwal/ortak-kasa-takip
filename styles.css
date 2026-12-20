@@ -1130,6 +1130,16 @@ button {
   white-space: nowrap;
 }
 
+.ledger-table th.text-right,
+.ledger-table td.text-right {
+  text-align: right;
+}
+
+.ledger-table th.text-center,
+.ledger-table td.text-center {
+  text-align: center;
+}
+
 .ledger-table td {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border);
